@@ -1782,6 +1782,31 @@ let isAddressSet = false;
     renderDates();
   }
 
+  function getServerScheduleConstraint() {
+    if (typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) {
+        return { restricted: false, type: 'open', minHours: 0, minDelayMs: 0, blockAsap: false };
+    }
+    const st = (typeof window !== 'undefined') ? window.lastServerStoreStatus : null;
+    const t = st && st.type ? String(st.type).toLowerCase().trim() : '';
+    const txt = st && st.text ? String(st.text) : '';
+    if (t === 'closed' || txt.includes('無法接單')) {
+        return { restricted: true, type: 'closed', minHours: 10, minDelayMs: 10 * 3600 * 1000, blockAsap: true };
+    }
+    if (t === 'preorder' || txt.includes('休息中')) {
+        return { restricted: true, type: 'preorder', minHours: 3, minDelayMs: 3 * 3600 * 1000, blockAsap: true };
+    }
+    if (t === 'busy') {
+        return { restricted: true, type: 'busy', minHours: 0, minDelayMs: 0, blockAsap: true };
+    }
+    return { restricted: false, type: 'open', minHours: 0, minDelayMs: 0, blockAsap: false };
+  }
+  window.getServerScheduleConstraint = getServerScheduleConstraint;
+
+  function isAsapBlockedByServerStatus() {
+    return getServerScheduleConstraint().blockAsap === true;
+  }
+  window.isAsapBlockedByServerStatus = isAsapBlockedByServerStatus;
+
   function getAvailableTimeRangesCount(dStr) {
     if (!uberTimeData) return 0;
     const storeRaw = window.currentStoreRawData;
@@ -1819,14 +1844,24 @@ let isAddressSet = false;
     if (!ranges || ranges.length === 0) return 0;
     
     const now = new Date();
+    const nowMs = now.getTime();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const isToday = (dStr === todayStr) || (new Date(dStr).toDateString() === now.toDateString());
     const currentMinutes = now.getHours() * 60 + now.getMinutes();
+    const constraint = getServerScheduleConstraint();
+    const minDelayMs = constraint.minDelayMs || 0;
+    const baseDateMs = new Date(dStr + "T00:00:00+08:00").getTime();
     
     let count = 0;
     for (let i = 0; i < ranges.length; i++) {
         const st = ranges[i].startTime || 0;
+        const slotStartMs = (typeof ranges[i].startTimeSeconds === 'number' && ranges[i].startTimeSeconds > 0)
+            ? (ranges[i].startTimeSeconds * 1000)
+            : (baseDateMs + st * 60 * 1000);
         if (isToday && st < currentMinutes) {
+            continue;
+        }
+        if (minDelayMs > 0 && (slotStartMs - nowMs) < minDelayMs) {
             continue;
         }
         count++;
@@ -1861,12 +1896,10 @@ let isAddressSet = false;
         const dayNames = ['日', '一', '二', '三', '四', '五', '六'];
         const isToday = (d.toDateString() === today.toDateString());
         
-        // 挑選時間如果今日的時段已經沒有時段 就不需要有今日可以選
-        if (isToday) {
-            const availCount = getAvailableTimeRangesCount(dStr);
-            if (availCount === 0) {
-                return;
-            }
+        // 若該日期已無任何符合限制條件的可用時段（如今日已過或休息中不足3小時），自動略過不顯示
+        const availCount = getAvailableTimeRangesCount(dStr);
+        if (availCount === 0) {
+            return;
         }
         
         let label = '';
@@ -1981,16 +2014,27 @@ function renderModalTimes() {
     }
     
     const now = new Date();
+    const nowMs = now.getTime();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const isToday = (dateStr === todayStr) || (new Date(dateStr).toDateString() === now.toDateString());
     const currentMinutes = now.getHours() * 60 + now.getMinutes();
+    const constraint = getServerScheduleConstraint();
+    const minDelayMs = constraint.minDelayMs || 0;
+    const baseDate = new Date(dateStr + "T00:00:00+08:00");
     let validCount = 0;
     ranges.forEach(w => {
         const st = w.startTime || 0;
         const et = w.endTime || 0;
+        const slotStartMs = (typeof w.startTimeSeconds === 'number' && w.startTimeSeconds > 0)
+            ? (w.startTimeSeconds * 1000)
+            : (baseDate.getTime() + st * 60 * 1000);
         
         // 自動排除當前時間之前的時段
         if (isToday && st < currentMinutes) {
+            return;
+        }
+        // 休息中 (preorder) 強制過濾未滿 3 小時的時段，太早不放行
+        if (minDelayMs > 0 && (slotStartMs - nowMs) < minDelayMs) {
             return;
         }
         
@@ -2047,7 +2091,7 @@ function renderModalTimes() {
     if (validCount === 0) {
         const emptyOpt = document.createElement('option');
         emptyOpt.value = '';
-        emptyOpt.text = '⚠️ 此日期已無可預約時段，請選擇其他日期';
+        emptyOpt.text = (minDelayMs > 0) ? '⚠️ 此日期無符合至少 3 小時後之預約時段，請選擇其他日期' : '⚠️ 此日期已無可預約時段，請選擇其他日期';
         emptyOpt.disabled = true;
         emptyOpt.selected = true;
         timeSelect.appendChild(emptyOpt);
@@ -2163,9 +2207,28 @@ function openTimePickerModal() {
         return;
     }
     
-    const storeRaw = window.currentStoreRawData;
-    if (storeRaw && storeRaw.timeWindowPicker && storeRaw.timeWindowPicker.dates) {
-        renderDates();
+    // 一律重新渲染日期與時段，以即時反映忙碌/休息中 (3小時) 限制
+    renderDates();
+    
+    const constraint = getServerScheduleConstraint();
+    const asapBtn = document.getElementById('modalAsapBtn');
+    const banner = document.getElementById('modalStatusRestrictionBanner');
+    if (asapBtn) {
+        asapBtn.style.display = constraint.blockAsap ? 'none' : 'block';
+    }
+    if (banner) {
+        if (constraint.type === 'busy') {
+            banner.style.display = 'block';
+            banner.innerText = '⏰ 目前代訂忙碌中無法接「即時訂單」，請從上方挑選預約時段';
+        } else if (constraint.type === 'preorder') {
+            banner.style.display = 'block';
+            banner.innerText = '🌙 目前休息中無法接即時訂單，且僅提供最少 3 小時以後之預約時段';
+        } else if (constraint.type === 'closed') {
+            banner.style.display = 'block';
+            banner.innerText = '⛔ 目前系統休息中暫停接單';
+        } else {
+            banner.style.display = 'none';
+        }
     }
     
     // 同步當前已選的日期與時段到彈窗選單
@@ -2475,7 +2538,9 @@ function validateStoreSchedule() {
             return { valid: false, reason: 'NOT_SCHEDULABLE', text: `此${tType}無法代訂，請選擇其他${tType}` };
         }
     } else {
+        const isAsapBlocked = (typeof isAsapBlockedByServerStatus === 'function') && isAsapBlockedByServerStatus();
         const isPxmartAsapCart = Boolean(
+            !isAsapBlocked &&
             typeof isPxmartName === 'function' && isPxmartName(activeName) &&
             typeof scheduleMode !== 'undefined' && scheduleMode === 'ASAP'
         );
@@ -2587,8 +2652,9 @@ function showStoreScheduleModal({ invalidScheduleText = '', isCheckout = false }
 
     let btnsHtml = '';
 
-    // 如果店家當下正在營業，提供「改成即時單」按鈕
-    if (isCurrentlyOpen) {
+    // 如果店家當下正在營業，且後端未處於忙碌/休息禁即時狀態，才提供「改成即時單」按鈕
+    const serverAsapBlocked = (typeof isAsapBlockedByServerStatus === 'function') && isAsapBlockedByServerStatus();
+    if (isCurrentlyOpen && !serverAsapBlocked) {
         const asapClickAction = isCheckout
             ? `document.getElementById('errorModalOverlay').style.display='none'; window.currentStoreClosed = false; window.mustSelectScheduleBeforeCheckout = false; confirmTimePicker('ASAP', true, true); if (typeof updateStoreScheduleBadge === 'function') updateStoreScheduleBadge(); setTimeout(() => { if (window.isGroceryStore && typeof openGroceryCheckoutSummary === 'function') openGroceryCheckoutSummary(); else if (typeof openCheckoutSummary === 'function') openCheckoutSummary(); }, 150);`
             : `document.getElementById('errorModalOverlay').style.display='none'; window.currentStoreClosed = false; window.mustSelectScheduleBeforeCheckout = false; confirmTimePicker('ASAP', true, true); if (typeof updateStoreScheduleBadge === 'function') updateStoreScheduleBadge();`;
@@ -2596,11 +2662,16 @@ function showStoreScheduleModal({ invalidScheduleText = '', isCheckout = false }
         btnsHtml += `<button onclick="${asapClickAction}" style="margin-top:5px; margin-bottom:12px; background:#fff; color:#000; border:2px solid #000; border-radius:8px; padding:12px; width:100%; cursor:pointer; font-weight:bold; text-align:center; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">🚀 改成即時單 (約 10~25 分鐘送達)<br><span style="color:#d32f2f; font-size:12px; font-weight:normal;">*無法獲得預約優惠</span></button>`;
     }
 
-    if (windows.length > 0) {
-        if (isCurrentlyOpen) {
+    const srvConstraint = (typeof getServerScheduleConstraint === 'function') ? getServerScheduleConstraint() : { minDelayMs: 0 };
+    const filteredWins = (srvConstraint.minDelayMs > 0)
+        ? windows.filter(tw => (tw.startTimeSeconds * 1000 - Date.now()) >= srvConstraint.minDelayMs)
+        : windows;
+
+    if (filteredWins.length > 0) {
+        if (isCurrentlyOpen && !serverAsapBlocked) {
             btnsHtml += `<div style="color:#111; text-align:center; font-weight:bold; margin-bottom:8px; font-size:14px;">👉 或選擇可接單的預約時段 (點擊切換)：</div>`;
         }
-        const top6 = windows.slice(0, 6);
+        const top6 = filteredWins.slice(0, 6);
         top6.forEach(tw => {
             const durationSec = (tw.endTime && tw.startTime) ? (tw.endTime - tw.startTime) * 60 : 1800;
             const sd = new Date(tw.startTimeSeconds * 1000);
@@ -2800,13 +2871,47 @@ function updateTriggerText() {
 }
 
 function confirmTimePicker(mode, skipSearch = false, force = false) {
-    if (!force && mode === 'ASAP') {
-        const isOpenNow = (typeof window.checkStoreIsOpenNow === 'function' && window.currentStoreRawData)
-            ? window.checkStoreIsOpenNow(window.currentStoreRawData)
-            : !window.currentStoreClosed;
-        if (!isOpenNow && window.currentStoreClosed) {
-            showModal('無法切換', '當前店家目前尚未營業，無法切換為「盡快送達」。請選擇預約送達時段。');
+    const srvConstraint = (typeof getServerScheduleConstraint === 'function') ? getServerScheduleConstraint() : { restricted: false, type: 'open', minDelayMs: 0, blockAsap: false };
+    if (mode === 'ASAP') {
+        if (srvConstraint.blockAsap) {
+            const denyMsg = (srvConstraint.type === 'busy')
+                ? '目前代訂忙碌中無法接即時訂單，請改選預約時段。'
+                : (srvConstraint.type === 'preorder'
+                    ? '目前休息中無法接即時訂單，僅接受至少 3 小時以後的預約訂單。'
+                    : '目前暫時無法接即時訂單。');
+            if (typeof showToast === 'function') showToast('⚠️ ' + denyMsg);
             return;
+        }
+        if (!force) {
+            const isOpenNow = (typeof window.checkStoreIsOpenNow === 'function' && window.currentStoreRawData)
+                ? window.checkStoreIsOpenNow(window.currentStoreRawData)
+                : !window.currentStoreClosed;
+            if (!isOpenNow && window.currentStoreClosed) {
+                showModal('無法切換', '當前店家目前尚未營業，無法切換為「盡快送達」。請選擇預約送達時段。');
+                return;
+            }
+        }
+    }
+    if (mode === 'SCHEDULE') {
+        const modalSelect = document.getElementById('modalTimeSelect');
+        const selectedModalOpt = modalSelect ? modalSelect.options[modalSelect.selectedIndex] : null;
+        if (!selectedModalOpt || !selectedModalOpt.value) {
+            const noSlotMsg = srvConstraint.blockAsap
+                ? '當前選取的日期已無符合條件之可預約時段，請切換其他日期。'
+                : '當前選取的日期已無可預約時段，請切換其他日期或選擇「🚀 即時訂單」。';
+            showModal('請選擇時段', noSlotMsg);
+            return;
+        }
+        if (srvConstraint.minDelayMs > 0) {
+            try {
+                const optP = JSON.parse(selectedModalOpt.value);
+                const slotMs = new Date(optP.date + "T00:00:00+08:00").getTime() + (optP.startTime * 60 * 1000);
+                if ((slotMs - Date.now()) < srvConstraint.minDelayMs) {
+                    if (typeof renderDates === 'function') renderDates();
+                    showModal('無法選取此時段', '目前為休息中狀態，預約時間最少須為 3 小時以後，太早無法選用。請重新挑選時段！');
+                    return;
+                }
+            } catch (e) {}
         }
     }
     scheduleMode = mode;
@@ -2815,10 +2920,6 @@ function confirmTimePicker(mode, skipSearch = false, force = false) {
     if (mode === 'SCHEDULE') {
         const modalSelect = document.getElementById('modalTimeSelect');
         const selectedModalOpt = modalSelect ? modalSelect.options[modalSelect.selectedIndex] : null;
-        if (!selectedModalOpt || !selectedModalOpt.value) {
-            showModal('請選擇時段', '當前選取的日期已無可預約時段，請切換其他日期或選擇「🚀 即時訂單」。');
-            return;
-        }
         if (scheduleSelect) {
             scheduleSelect.innerHTML = '';
             const newOpt = document.createElement('option');
@@ -2866,6 +2967,342 @@ function confirmTimePicker(mode, skipSearch = false, force = false) {
         }
     }
 }
+
+// ============================================================
+// 忙碌中 / 休息中(3小時限制) 強制預約時段檢查與 10 個最近時段選單
+// ============================================================
+async function ensureServerStatusReady(forceFresh = false) {
+    if ((forceFresh || !window.lastServerStoreStatus || !window.lastServerStoreStatus.type) && typeof loadServerStatusDot === 'function') {
+        try { await loadServerStatusDot(); } catch (e) {}
+    }
+    return getServerScheduleConstraint();
+}
+window.ensureServerStatusReady = ensureServerStatusReady;
+
+function validateSelectedTimeAgainstServerStatus() {
+    const c = getServerScheduleConstraint();
+    if (!c.restricted) return { valid: true, restriction: c };
+    if (c.type === 'closed') return { valid: false, reason: 'CLOSED', restriction: c };
+
+    if (typeof scheduleMode === 'undefined' || scheduleMode === 'ASAP') {
+        return { valid: false, reason: 'ASAP_BLOCKED', restriction: c };
+    }
+    const schedSelect = document.getElementById('scheduleTime');
+    if (!schedSelect || !schedSelect.value) {
+        return { valid: false, reason: 'NO_TIME', restriction: c };
+    }
+    const ts = (typeof getSelectedScheduleTimestamp === 'function') ? getSelectedScheduleTimestamp() : 0;
+    if (!ts || ts <= 0) {
+        return { valid: false, reason: 'NO_TIME', restriction: c };
+    }
+    const nowMs = Date.now();
+    const diffMs = ts - nowMs;
+    if (diffMs <= 0) {
+        return { valid: false, reason: 'EXPIRED', restriction: c };
+    }
+    if (c.minDelayMs > 0 && diffMs < c.minDelayMs) {
+        return { valid: false, reason: 'TOO_EARLY', restriction: c, diffMinutes: Math.floor(diffMs / 60000) };
+    }
+    return { valid: true, restriction: c };
+}
+window.validateSelectedTimeAgainstServerStatus = validateSelectedTimeAgainstServerStatus;
+
+function _formatSlotTimeLabel(dateStr, stMin, etMin) {
+    const h = Math.floor(stMin / 60);
+    const m = stMin % 60;
+    const endH = Math.floor(etMin / 60);
+    const endM = etMin % 60;
+    const sAmpm = h >= 12 ? '下午' : '上午';
+    const eAmpm = endH >= 12 ? '下午' : '上午';
+    const sH12 = h % 12 || 12;
+    const eH12 = endH % 12 || 12;
+    const sMM = String(m).padStart(2, '0');
+    const eMM = String(endM).padStart(2, '0');
+    const emojiStart = (typeof getTimeEmoji === 'function') ? getTimeEmoji(h) : '📅';
+    const emojiEnd = (typeof getTimeEmoji === 'function') ? getTimeEmoji(endH) : '📅';
+    if (sAmpm === eAmpm) {
+        return `${emojiStart} ${sAmpm} ${sH12}:${sMM} - ${eH12}:${eMM}`;
+    }
+    return `${emojiStart} ${sAmpm} ${sH12}:${sMM} - ${emojiEnd} ${eAmpm} ${eH12}:${eMM}`;
+}
+
+function _formatSlotDayPrefix(dateStr) {
+    const todayTw = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' });
+    const dObj = new Date(dateStr + 'T00:00:00+08:00');
+    const tObj = new Date(todayTw + 'T00:00:00+08:00');
+    const dayDiff = Math.round((dObj.getTime() - tObj.getTime()) / 86400000);
+    const dayNames = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+    if (dayDiff === 0) return '今天';
+    if (dayDiff === 1) return '明天';
+    if (dayDiff === 2) return '後天';
+    return `${dObj.getMonth() + 1}/${dObj.getDate()}(${dayNames[dObj.getDay()]})`;
+}
+
+async function getUpcomingSchedulableSlots(limit = 10, minDelayMs = 0, preferStoreWindows = false) {
+    if (!uberTimeData || !uberTimeData.dates) {
+        await fetchDeliveryTimes();
+    }
+    const nowMs = Date.now();
+    const isGr = window.isGroceryStore || (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP');
+    const results = [];
+    const seenKeys = new Set();
+
+    const pushSlot = (dateStr, stMin, etMin, explicitMs, isThreeHourFlag) => {
+        if (!dateStr || typeof stMin !== 'number' || typeof etMin !== 'number') return;
+        const startMs = (typeof explicitMs === 'number' && explicitMs > 0)
+            ? explicitMs
+            : (new Date(dateStr + 'T00:00:00+08:00').getTime() + stMin * 60 * 1000);
+        const diffMs = startMs - nowMs;
+        if (diffMs <= 0) return;
+        if (minDelayMs > 0 && diffMs < minDelayMs) return;
+
+        const dedupKey = `${dateStr}|${stMin}|${etMin}`;
+        if (seenKeys.has(dedupKey)) return;
+        seenKeys.add(dedupKey);
+
+        const title = _formatSlotTimeLabel(dateStr, stMin, etMin);
+        const dayPrefix = _formatSlotDayPrefix(dateStr);
+        const isThreeHour = (etMin - stMin === 180) || Boolean(isThreeHourFlag);
+        let disc = 0;
+        let discStr = '';
+        if (isGr) {
+            if (isThreeHour) {
+                disc = 25;
+                discStr = ' (-$25)';
+            }
+        } else {
+            const diffMin = diffMs / 60000;
+            disc = (diffMin >= 179) ? 10 : 5;
+            discStr = ` (-$${disc})`;
+        }
+
+        const optValue = JSON.stringify({
+            date: dateStr,
+            startTime: stMin,
+            endTime: etMin,
+            title: title,
+            discount: disc
+        });
+        results.push({
+            date: dateStr,
+            startTime: stMin,
+            endTime: etMin,
+            startMs: startMs,
+            title: title,
+            dayPrefix: dayPrefix,
+            displayLabel: `${dayPrefix} ${title}${discStr}`,
+            discount: disc,
+            optionValue: optValue,
+            optionText: `${title}${discStr}`
+        });
+    };
+
+    // 若於餐廳/結帳畫面且店家有專屬時段，優先採店家真實營業預約時段
+    const storeRaw = window.currentStoreRawData;
+    if (preferStoreWindows && storeRaw && storeRaw.timeWindowPicker && Array.isArray(storeRaw.timeWindowPicker.dates)) {
+        const sName = window.currentStoreName || (typeof currentStoreName !== 'undefined' ? currentStoreName : '') || storeRaw.title || '';
+        for (const dObj of storeRaw.timeWindowPicker.dates) {
+            if (!dObj) continue;
+            let rawItems = [];
+            if (Array.isArray(dObj.listItems)) {
+                dObj.listItems.forEach(item => {
+                    if (!item || item.isDisabled === true) return;
+                    const vm = item.timeWindowViewModel;
+                    if (vm && (vm.isDisabled === true || vm.isSelectable === false)) return;
+                    const tw = vm && vm.timeWindow;
+                    if (tw) rawItems.push(tw);
+                });
+            }
+            if (Array.isArray(dObj.timeWindows)) {
+                dObj.timeWindows.forEach(tw => {
+                    if (tw && tw.isDisabled !== true && tw.isSelectable !== false) rawItems.push(tw);
+                });
+            }
+            if (typeof interleaveThreeHourWindows === 'function' && rawItems.length > 0) {
+                rawItems = interleaveThreeHourWindows(rawItems, sName, isGr);
+            }
+            for (const tw of rawItems) {
+                const dateStr = tw.date || dObj.date;
+                let stMin = tw.startTime;
+                let etMin = tw.endTime;
+                if (typeof stMin !== 'number' && typeof tw.startTimeSeconds === 'number') {
+                    const sd = new Date(tw.startTimeSeconds * 1000);
+                    stMin = sd.getHours() * 60 + sd.getMinutes();
+                    etMin = stMin + 30;
+                }
+                pushSlot(dateStr, stMin, etMin, tw.startTimeSeconds ? tw.startTimeSeconds * 1000 : null, tw.isThreeHour);
+                if (results.length >= limit) return results;
+            }
+        }
+    }
+
+    // 使用全局 uberTimeData（首頁搜尋或店家無獨立列表時）
+    const dates = (uberTimeData && Array.isArray(uberTimeData.dates)) ? uberTimeData.dates : [];
+    const timeRanges = (uberTimeData && uberTimeData.timeRanges) ? uberTimeData.timeRanges : {};
+    for (const dStr of dates) {
+        const ranges = timeRanges[dStr] || [];
+        for (const w of ranges) {
+            pushSlot(dStr, w.startTime, w.endTime, w.startTimeMs || null, w.isThreeHour);
+            if (results.length >= limit) return results;
+        }
+    }
+    return results;
+}
+window.getUpcomingSchedulableSlots = getUpcomingSchedulableSlots;
+
+window._applyServerStatusPickedSlot = function(idx) {
+    const slots = window._pendingServerStatusSlots || [];
+    const onContinue = window._pendingServerStatusContinueCb;
+    const slot = slots[idx];
+    window._pendingServerStatusSlots = null;
+    window._pendingServerStatusContinueCb = null;
+
+    window.errorModalCloseCallback = null;
+    const overlay = document.getElementById('errorModalOverlay');
+    if (overlay) overlay.style.display = 'none';
+    if (!slot) return;
+
+    // 同步將挑選時間改為使用者選擇的時間
+    scheduleMode = 'SCHEDULE';
+    window.scheduleMode = 'SCHEDULE';
+
+    const schedSelect = document.getElementById('scheduleTime');
+    if (schedSelect) {
+        schedSelect.innerHTML = '';
+        const newOpt = document.createElement('option');
+        newOpt.value = slot.optionValue;
+        newOpt.text = slot.optionText;
+        newOpt.selected = true;
+        schedSelect.appendChild(newOpt);
+    }
+
+    if (typeof renderDates === 'function') renderDates();
+    const dateSelect = document.getElementById('modalDateSelect');
+    const timeSelect = document.getElementById('modalTimeSelect');
+    if (dateSelect && slot.date) {
+        const dIdx = Array.from(dateSelect.options).findIndex(o => o.value === slot.date);
+        if (dIdx !== -1 && dateSelect.selectedIndex !== dIdx) {
+            dateSelect.selectedIndex = dIdx;
+            if (typeof renderModalTimes === 'function') renderModalTimes();
+        }
+    }
+    if (timeSelect) {
+        for (let i = 0; i < timeSelect.options.length; i++) {
+            try {
+                const p = JSON.parse(timeSelect.options[i].value);
+                if (p.startTime === slot.startTime && p.endTime === slot.endTime) {
+                    timeSelect.selectedIndex = i;
+                    timeSelect.options[i].selected = true;
+                    break;
+                }
+            } catch (e) {}
+        }
+    }
+
+    if (typeof updateTriggerText === 'function') updateTriggerText();
+    if (typeof updateModalDiscountNotice === 'function') updateModalDiscountNotice();
+    if (typeof updateStoreScheduleBadge === 'function') updateStoreScheduleBadge();
+
+    // 清除搜尋快取與狀態，確保使用最新挑選時段重取資料
+    if (typeof lastSearchedQuery !== 'undefined') {
+        lastSearchedQuery = '';
+        if (typeof lastSearchedVertical !== 'undefined') lastSearchedVertical = '';
+    }
+    window.lastSearchedQuery = '';
+    window.lastSearchedVertical = '';
+    window.suggestionStores = [];
+    window.suggestionStoreQuery = '';
+    window.suggestionStoreSource = '';
+    window.suggestionScheduleKey = '';
+    window.currentStoreClosed = false;
+    window.mustSelectScheduleBeforeCheckout = false;
+    window._searchLock = false;
+
+    if (typeof onContinue === 'function') {
+        setTimeout(() => { onContinue(slot); }, 30);
+    }
+};
+
+async function showServerStatusSlotModal({ validationResult, preferStoreWindows = false, actionLabel = '繼續', onApplied = null } = {}) {
+    const v = validationResult || validateSelectedTimeAgainstServerStatus();
+    const r = v.restriction || getServerScheduleConstraint();
+    if (r.type === 'closed') {
+        showModal('目前暫時無法接單', '', false, '', true);
+        return;
+    }
+
+    const slots = await getUpcomingSchedulableSlots(10, r.minDelayMs || 0, preferStoreWindows);
+    window._pendingServerStatusSlots = slots;
+    window._pendingServerStatusContinueCb = onApplied;
+
+    let modalTitle = '';
+    let descHtml = '';
+    if (r.type === 'busy') {
+        modalTitle = '⏰ 代訂忙碌中無法接即時訂單';
+        descHtml = `目前代訂系統<b style="color:#2980b9;">忙碌中</b>，無法接收即時訂單。<br>請從下方選擇最近的 <b style="color:#111;">10 個可預約時間</b>，選取後將自動同步時間並繼續${escapeHTML(actionLabel)}：`;
+    } else {
+        modalTitle = '🌙 目前休息中 (限3小時後預約)';
+        if (v.reason === 'TOO_EARLY') {
+            descHtml = `目前為<b style="color:#d68910;">休息中</b>，您選擇的時間太早（限制最少須為 <b style="color:#d81b43;">3 小時以後</b>）。<br>請重新選擇以下可預約時間：`;
+        } else {
+            descHtml = `目前為<b style="color:#d68910;">休息中</b>，無法接收即時訂單，僅接受最少 <b style="color:#d81b43;">3 小時以後</b>的預約。<br>請選擇最近的 <b style="color:#111;">10 個可預約時間</b>，選取後將自動切換並繼續${escapeHTML(actionLabel)}：`;
+        }
+    }
+
+    let slotsHtml = '';
+    if (slots.length > 0) {
+        slotsHtml = slots.map((s, idx) => `
+            <button type="button" onclick="window._applyServerStatusPickedSlot(${idx})"
+                style="margin-top:8px; width:100%; padding:11px 12px; border-radius:10px; border:1px solid #e2e8f0; background:#f8fafc; color:#0f172a; font-size:14px; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:space-between; text-align:left; transition:all 0.15s;"
+                onmouseover="this.style.background='#fff1f2'; this.style.borderColor='#f43f5e';"
+                onmouseout="this.style.background='#f8fafc'; this.style.borderColor='#e2e8f0';">
+                <span>${escapeHTML(s.displayLabel)}</span>
+                <span style="font-size:12px; color:#f43f5e; font-weight:800; flex-shrink:0; margin-left:8px;">選擇 ›</span>
+            </button>
+        `).join('');
+    } else {
+        slotsHtml = `<div style="padding:18px; color:#64748b; font-size:14px;">暫無近期可用時段，請點擊下方「挑選其他日期與時段」。</div>`;
+    }
+
+    const htmlContent = `
+        <div style="text-align:center; font-size:14.5px; line-height:1.65; color:#334155; margin-bottom:10px;">
+            ${descHtml}
+        </div>
+        <div style="max-height:260px; overflow-y:auto; padding:2px 4px 6px 4px; -webkit-overflow-scrolling:touch;">
+            ${slotsHtml}
+        </div>
+        <div style="display:flex; gap:8px; margin-top:12px;">
+            <button type="button" onclick="window.errorModalCloseCallback=null; document.getElementById('errorModalOverlay').style.display='none'; openTimePickerModal();"
+                style="flex:1; padding:11px; border-radius:10px; border:1px solid #cbd5e1; background:#fff; color:#334155; font-size:13px; font-weight:700; cursor:pointer;">挑選其他日期時段</button>
+            <button type="button" onclick="closeErrorModal(false);"
+                style="padding:11px 18px; border-radius:10px; border:none; background:#e2e8f0; color:#475569; font-size:13px; font-weight:700; cursor:pointer;">取消</button>
+        </div>
+    `;
+
+    showModal(modalTitle, '', true, htmlContent, true);
+}
+window.showServerStatusSlotModal = showServerStatusSlotModal;
+
+async function ensureValidScheduleForServerStatus({ preferStoreWindows = false, actionLabel = '繼續', onValidProceed = null, forceFreshStatus = false } = {}) {
+    await ensureServerStatusReady(forceFreshStatus);
+    const check = validateSelectedTimeAgainstServerStatus();
+    if (check.valid) {
+        if (typeof onValidProceed === 'function') await onValidProceed();
+        return true;
+    }
+    if (check.reason === 'CLOSED') {
+        showModal('目前暫時無法接單', '', false, '', true);
+        return false;
+    }
+    await showServerStatusSlotModal({
+        validationResult: check,
+        preferStoreWindows,
+        actionLabel,
+        onApplied: onValidProceed
+    });
+    return false;
+}
+window.ensureValidScheduleForServerStatus = ensureValidScheduleForServerStatus;
 
 function initSchedulePicker() {
     updateTriggerText();
@@ -3930,7 +4367,9 @@ function generateStoreListHTML(stores, q, currentVertical) {
                   ? (keyword ? `找不到與${safeKw}相關的店家。` : '找不到相關生鮮雜貨。')
                   : (keyword ? `找不到與${safeKw}相關的餐廳。` : '找不到相關餐廳。');
               if (currentVertical === 'SHOP' && typeof scheduleMode !== 'undefined' && scheduleMode === 'SCHEDULE') {
-                  t += `<div style="font-size:14px; margin-top:5px;"><span style="color:#d81b43;">(未顯示代表無法預約)</span> <a href="javascript:void(0);" onclick="if(typeof confirmTimePicker==='function') confirmTimePicker('ASAP');" style="color:#f43f5e; text-decoration:underline; font-weight:bold; margin-left:5px;">切換成立刻再搜尋一次?</a></div>`;
+                  const canSwitchAsapLink = !(typeof isAsapBlockedByServerStatus === 'function' && isAsapBlockedByServerStatus());
+                  const asapLinkHtml = canSwitchAsapLink ? ` <a href="javascript:void(0);" onclick="if(typeof confirmTimePicker==='function') confirmTimePicker('ASAP');" style="color:#f43f5e; text-decoration:underline; font-weight:bold; margin-left:5px;">切換成立刻再搜尋一次?</a>` : '';
+                  t += `<div style="font-size:14px; margin-top:5px;"><span style="color:#d81b43;">(未顯示代表無法預約)</span>${asapLinkHtml}</div>`;
               }
               statusEl.innerHTML = t;
           }
@@ -3946,7 +4385,9 @@ function generateStoreListHTML(stores, q, currentVertical) {
               ? (keyword ? `找到與${safeKw}相關的店家：` : `為您找到 ${stores.length} 家生鮮雜貨：`)
               : (keyword ? `找到與${safeKw}相關的餐廳：` : `為您找到 ${stores.length} 家餐廳：`);
           if (currentVertical === 'SHOP' && typeof scheduleMode !== 'undefined' && scheduleMode === 'SCHEDULE') {
-              t += `<div style="font-size:14px; margin-top:5px;"><span style="color:#d81b43;">(未顯示代表無法預約)</span> <a href="javascript:void(0);" onclick="if(typeof confirmTimePicker==='function') confirmTimePicker('ASAP');" style="color:#f43f5e; text-decoration:underline; font-weight:bold; margin-left:5px;">切換成立刻再搜尋一次?</a></div>`;
+              const canSwitchAsapLink2 = !(typeof isAsapBlockedByServerStatus === 'function' && isAsapBlockedByServerStatus());
+              const asapLinkHtml2 = canSwitchAsapLink2 ? ` <a href="javascript:void(0);" onclick="if(typeof confirmTimePicker==='function') confirmTimePicker('ASAP');" style="color:#f43f5e; text-decoration:underline; font-weight:bold; margin-left:5px;">切換成立刻再搜尋一次?</a>` : '';
+              t += `<div style="font-size:14px; margin-top:5px;"><span style="color:#d81b43;">(未顯示代表無法預約)</span>${asapLinkHtml2}</div>`;
           }
           if (currentVertical !== 'SHOP') {
               const safeQ = (q || '').replace(/'/g, "\\\'").replace(/"/g, '&quot;');
@@ -4391,6 +4832,19 @@ async function searchStores() {
         return;
     }
 
+    // [伺服器狀態限制檢查] 忙碌中禁止即時訂單 / 休息中禁止即時訂單且限3小時後
+    if (typeof ensureValidScheduleForServerStatus === 'function') {
+        const schedStatusOk = await ensureValidScheduleForServerStatus({
+            preferStoreWindows: false,
+            actionLabel: '搜尋',
+            onValidProceed: () => {
+                if (typeof window.searchStores === 'function') window.searchStores();
+                else searchStores();
+            }
+        });
+        if (!schedStatusOk) return;
+    }
+
     let q = document.getElementById('query').value.trim();
     // 清除可能殘留的注音符號 (例如打字時未選字按出的 ㄨ、ㄅ 等)
     q = q.replace(/[\u3105-\u312f\u31a0-\u31bf\u02ca\u02c7\u02cb\u02d9]/g, '').trim();
@@ -4625,6 +5079,14 @@ async function searchStoresPickup(q) {
     currentView = "list";
     if (!isAddressSet) return;
     if (typeof closeQueryOverlay === 'function') closeQueryOverlay();
+    if (typeof ensureValidScheduleForServerStatus === 'function') {
+        const ok = await ensureValidScheduleForServerStatus({
+            preferStoreWindows: false,
+            actionLabel: '搜尋',
+            onValidProceed: () => searchStoresPickup(q)
+        });
+        if (!ok) return;
+    }
     
     document.getElementById('homeView').style.display = 'none';
     document.getElementById('storeView').style.display = 'none';
@@ -7035,12 +7497,51 @@ window.submitSelectedPlan = async function() {
         showOrderWaitingOverlay(sName || '線上餐點門市');
     }
 
+    // 送單前先與後端同步最新營業燈號 (open / busy / preorder / closed)
+    if (typeof ensureServerStatusReady === 'function') {
+        await ensureServerStatusReady(true);
+    }
+
     if (!isClosedStatusBypassed() && window.lastServerStoreStatus && (window.lastServerStoreStatus.type === 'closed' || (window.lastServerStoreStatus.status && window.lastServerStoreStatus.status.toLowerCase() === 'closed'))) {
         hideOrderWaitingOverlay();
         hideGroceryWaitingOverlay();
         if (submitBtn) { submitBtn.disabled = false; submitBtn.innerText = '送出訂單'; submitBtn.style.opacity = '1'; }
         showModal('目前暫時無法接單', '', false, '', true);
         return;
+    }
+
+    // 硬送即時訂單與休息中 3 小時內預約單防護 (含全聯僅即時單門市檢查)
+    const isForcedPxmartSubmit = typeof isPxmartName === 'function' ? isPxmartName(sName) : (sName && sName.includes('全聯') && !sName.includes('大全聯'));
+    if (typeof isAsapBlockedByServerStatus === 'function' && isAsapBlockedByServerStatus() && isForcedPxmartSubmit) {
+        hideOrderWaitingOverlay();
+        hideGroceryWaitingOverlay();
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.innerText = '送出訂單'; submitBtn.style.opacity = '1'; }
+        const stType = (typeof getServerScheduleConstraint === 'function') ? getServerScheduleConstraint().type : 'busy';
+        const pxMsg = stType === 'preorder'
+            ? '目前系統為「休息中（僅接 3 小時後預約單）」，此門市僅支援即時外送，無法預約下單。'
+            : '目前代訂系統「忙碌中」無法接收即時訂單，此門市僅支援即時外送，請稍後再試或改選其他可預約店家。';
+        showModal('⚠️ 目前無法送出此訂單', pxMsg, true);
+        return;
+    }
+    if (typeof validateSelectedTimeAgainstServerStatus === 'function') {
+        const srvCheck = validateSelectedTimeAgainstServerStatus();
+        if (!srvCheck.valid) {
+            hideOrderWaitingOverlay();
+            hideGroceryWaitingOverlay();
+            if (submitBtn) { submitBtn.disabled = false; submitBtn.innerText = '送出訂單'; submitBtn.style.opacity = '1'; }
+            if (typeof showServerStatusSlotModal === 'function') {
+                await showServerStatusSlotModal({
+                    validationResult: srvCheck,
+                    preferStoreWindows: true,
+                    actionLabel: '確認結帳明細',
+                    onApplied: () => {
+                        if (window.isGroceryStore && typeof openGroceryCheckoutSummary === 'function') openGroceryCheckoutSummary();
+                        else if (typeof openCheckoutSummary === 'function') openCheckoutSummary();
+                    }
+                });
+            }
+            return;
+        }
     }
 
     if (window.isGroceryStore) {
@@ -7076,6 +7577,20 @@ function openCheckoutSummary() {
     if (!isClosedStatusBypassed() && window.lastServerStoreStatus && (window.lastServerStoreStatus.type === 'closed' || (window.lastServerStoreStatus.text && window.lastServerStoreStatus.text.includes('無法接單')))) {
         showModal('目前暫時無法接單', '', false, '', true);
         return;
+    }
+    if (typeof validateSelectedTimeAgainstServerStatus === 'function') {
+        const srvCheck = validateSelectedTimeAgainstServerStatus();
+        if (!srvCheck.valid) {
+            if (typeof showServerStatusSlotModal === 'function') {
+                showServerStatusSlotModal({
+                    validationResult: srvCheck,
+                    preferStoreWindows: true,
+                    actionLabel: '進入結帳明細',
+                    onApplied: () => openCheckoutSummary()
+                });
+            }
+            return;
+        }
     }
     if (window.isGroupBuyClosed) {
         showToast('⚠️ 本團購訂單已送出結帳，團購已截止！');
@@ -7510,6 +8025,33 @@ function openGroceryCheckoutSummary() {
   if (window._groceryDisabled) {
       showModal('目前暫停營業', `⚠️ 目前${typeTitle}已售完，暫停營業，請等待補貨！`, true, `<button onclick="document.getElementById('errorModalOverlay').style.display='none'; if(typeof handleMainBack==='function') handleMainBack();" style="margin-top:15px; background:#f43f5e; color:#fff; border:none; border-radius:8px; padding:12px; width:100%; font-size:15px; font-weight:bold; cursor:pointer;">我知道了</button>`, true);
       return;
+  }
+
+  const isPxmartCheck = typeof isPxmartName === 'function' ? isPxmartName(currentStoreName) : (currentStoreName && currentStoreName.includes('全聯') && !currentStoreName.includes('大全聯'));
+  if (typeof isAsapBlockedByServerStatus === 'function' && isAsapBlockedByServerStatus() && isPxmartCheck) {
+      const stType = (typeof getServerScheduleConstraint === 'function') ? getServerScheduleConstraint().type : 'busy';
+      const pxMsg = stType === 'preorder'
+          ? '目前系統為「休息中（僅接 3 小時後預約單）」，此門市僅支援即時外送，無法預約結帳。'
+          : '目前代訂系統「忙碌中」無法接收即時訂單，此門市僅支援即時外送，請稍後再試。';
+      showModal('⚠️ 目前無法結帳', pxMsg, true, `<button onclick="document.getElementById('errorModalOverlay').style.display='none'; if(typeof handleMainBack==='function') handleMainBack();" style="margin-top:15px; background:#f43f5e; color:#fff; border:none; border-radius:8px; padding:12px; width:100%; font-size:15px; font-weight:bold; cursor:pointer;">我知道了</button>`, true);
+      return;
+  }
+
+  if (typeof validateSelectedTimeAgainstServerStatus === 'function') {
+      const srvCheck = validateSelectedTimeAgainstServerStatus();
+      if (!srvCheck.valid) {
+          if (srvCheck.reason === 'CLOSED') {
+              showModal('目前暫時無法接單', '', false, '', true);
+          } else if (typeof showServerStatusSlotModal === 'function') {
+              showServerStatusSlotModal({
+                  validationResult: srvCheck,
+                  preferStoreWindows: true,
+                  actionLabel: '進入結帳明細',
+                  onApplied: () => openGroceryCheckoutSummary()
+              });
+          }
+          return;
+      }
   }
 
   const schedCheck = typeof validateStoreSchedule === 'function' ? validateStoreSchedule() : { valid: true };
@@ -8021,6 +8563,34 @@ async function _sendOrderToLine(forceSubmit = false) {
   let isDSub = false;
   if (!isGrocerySub && window.currentSelectedPlan === '300' && typeof loadServerStatusDot === 'function') {
       try { await loadServerStatusDot(); } catch (e) {}
+  } else if (typeof ensureServerStatusReady === 'function') {
+      await ensureServerStatusReady(true);
+  }
+  const _subIsPxmart = (typeof isPxmartName === 'function') ? isPxmartName(typeof currentStoreName !== 'undefined' ? currentStoreName : '') : (typeof currentStoreName !== 'undefined' && currentStoreName && currentStoreName.includes('全聯') && !currentStoreName.includes('大全聯'));
+  if (typeof isAsapBlockedByServerStatus === 'function' && isAsapBlockedByServerStatus() && _subIsPxmart) {
+      hideOrderWaitingOverlay(); hideGroceryWaitingOverlay();
+      showModal('⚠️ 目前無法送出此訂單', '目前代訂系統為忙碌中或休息中，無法接收即時訂單；此門市僅支援即時外送，暫時無法訂購。', true);
+      return;
+  }
+  if (typeof validateSelectedTimeAgainstServerStatus === 'function') {
+      const _srvTimeChk = validateSelectedTimeAgainstServerStatus();
+      if (!_srvTimeChk.valid) {
+          hideOrderWaitingOverlay(); hideGroceryWaitingOverlay();
+          if (_srvTimeChk.reason === 'CLOSED') {
+              showModal('目前暫時無法接單', '', false, '', true);
+          } else if (typeof showServerStatusSlotModal === 'function') {
+              await showServerStatusSlotModal({
+                  validationResult: _srvTimeChk,
+                  preferStoreWindows: true,
+                  actionLabel: '調整送單時段',
+                  onApplied: () => {
+                      if (window.isGroceryStore && typeof openGroceryCheckoutSummary === 'function') openGroceryCheckoutSummary();
+                      else if (typeof openCheckoutSummary === 'function') openCheckoutSummary();
+                  }
+              });
+          }
+          return;
+      }
   }
   let canUsePlan300 = (!isGrocerySub && typeof isPlan300Eligible === 'function' && isPlan300Eligible());
   if (!isGrocerySub && window.currentSelectedPlan === '300' && !canUsePlan300) {
@@ -8891,6 +9461,26 @@ costRes.bins.forEach((bin, bIdx) => {
               window.lastGroupOrderError = d.group_order_error;
               console.warn("⚠️ [點餐團購] 開團未成功原因:", d.group_order_error);
           }
+      } else {
+          let errMsg = `伺服器拒絕接收訂單 (HTTP ${res.status})，請稍後再試或改選預約時段。`;
+          try {
+              const errData = await res.json();
+              if (errData && errData.message) {
+                  errMsg = String(errData.message);
+              }
+          } catch (parseErr) {}
+          hideOrderWaitingOverlay();
+          hideGroceryWaitingOverlay();
+          const submitBtn = document.getElementById('checkoutSubmitBtn');
+          if (submitBtn) { submitBtn.disabled = false; submitBtn.innerText = '送出訂單'; submitBtn.style.opacity = '1'; }
+          showModal(
+              '⚠️ 目前暫時無法送出訂單',
+              errMsg + '\n\n系統已為您保留購物車內容，您可改選預約送達時段或於營業後再重新送出。',
+              false,
+              `<button onclick="document.getElementById('errorModalOverlay').style.display='none'; openCheckoutSummary();" style="width:100%; padding:12px; background:#f43f5e; color:#fff; border:none; border-radius:8px; font-weight:bold; font-size:15px; cursor:pointer;">返回結帳明細調整或重試</button>`,
+              true
+          );
+          return;
       }
   } catch(e) {
       console.error("Upload order failed", e.stack || e);
@@ -10048,12 +10638,38 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
     const checkoutViewEl = document.getElementById('checkoutView');
     if (checkoutViewEl) checkoutViewEl.style.display = 'none';
     
-    // [全聯特規] 當點選任何「全聯」店家時 (排除「大全聯」)，若目前為預約模式，自動靜默切換為即時模式完成訂單
-    if (isPxmartName(checkStoreName) && typeof scheduleMode !== 'undefined' && scheduleMode === 'SCHEDULE') {
-        if (typeof confirmTimePicker === 'function') {
-            confirmTimePicker('ASAP', true);
-        } else {
-            scheduleMode = 'ASAP';
+    // [全聯特規] 當點選任何「全聯」店家時 (排除「大全聯」)，若系統禁止即時訂單則阻擋；否則自動切換為即時模式
+    if (isPxmartName(checkStoreName)) {
+        if (typeof isAsapBlockedByServerStatus === 'function' && isAsapBlockedByServerStatus()) {
+            const stType = (typeof getServerScheduleConstraint === 'function') ? getServerScheduleConstraint().type : 'busy';
+            const pxBlockMsg = stType === 'preorder'
+                ? '目前為休息中（限 3 小時後預約單），此門市僅支援即時外送，暫時無法代訂。'
+                : '目前代訂忙碌中無法接即時訂單，此門市僅支援即時外送，請選擇其他可預約店家。';
+            abortBlockedStoreEntry(uuid, '⚠️ 目前無法即時訂購', pxBlockMsg, resultsDiv, oldHtml);
+            return;
+        }
+        if (typeof scheduleMode !== 'undefined' && scheduleMode === 'SCHEDULE') {
+            if (typeof confirmTimePicker === 'function') {
+                confirmTimePicker('ASAP', true);
+            } else {
+                scheduleMode = 'ASAP';
+            }
+        }
+    } else if (typeof validateSelectedTimeAgainstServerStatus === 'function') {
+        const srvOpenChk = validateSelectedTimeAgainstServerStatus();
+        if (!srvOpenChk.valid) {
+            if (resultsDiv) resultsDiv.innerHTML = oldHtml;
+            if (srvOpenChk.reason === 'CLOSED') {
+                showModal('目前暫時無法接單', '', false, '', true);
+            } else if (typeof showServerStatusSlotModal === 'function') {
+                showServerStatusSlotModal({
+                    validationResult: srvOpenChk,
+                    preferStoreWindows: false,
+                    actionLabel: '進入門市',
+                    onApplied: () => openStore(uuid, storeName, actionUrl, skipFetch, diningMode, badgeTime)
+                });
+            }
+            return;
         }
     }
 
@@ -10634,14 +11250,20 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
                 const safeAction = actionUrl ? normalizeUberActionPath(actionUrl).replace(/'/g, "%27") : '';
                 let btnsHtml = '';
 
-                // 如果店家當下正在營業，提供醒目的「改為即時單」按鈕
-                if (isCurrentlyOpen) {
+                // 如果店家當下正在營業且後端未禁止即時單，才提供「改為即時單」按鈕
+                const _openStoreAsapBlocked = (typeof isAsapBlockedByServerStatus === 'function') && isAsapBlockedByServerStatus();
+                if (isCurrentlyOpen && !_openStoreAsapBlocked) {
                     btnsHtml += `<button onclick="window.errorModalCloseCallback = null; document.getElementById('errorModalOverlay').style.display='none'; window.currentStoreClosed = false; confirmTimePicker('ASAP', true, true); openStore('${storeUuid}', decodeURIComponent('${encodeURIComponent(safeName)}'), '${safeAction}', false);" style="margin-top:5px; margin-bottom:12px; background:#fff; color:#000; border:2px solid #000; border-radius:8px; padding:12px; width:100%; cursor:pointer; font-weight:bold; text-align:center; box-shadow: 0 4px 6px rgba(0,0,0,0.1);">🚀 改成即時單 (約 10~25 分鐘送達)<br><span style="color:#d32f2f; font-size:12px; font-weight:normal;">*無法獲得預約優惠</span></button>`;
                 }
 
-                if (availableWindows.length > 0) {
+                const _srvOpenConstraint = (typeof getServerScheduleConstraint === 'function') ? getServerScheduleConstraint() : { minDelayMs: 0 };
+                const _openFilteredWindows = (_srvOpenConstraint.minDelayMs > 0)
+                    ? availableWindows.filter(tw => (tw.startTimeSeconds * 1000 - Date.now()) >= _srvOpenConstraint.minDelayMs)
+                    : availableWindows;
+
+                if (_openFilteredWindows.length > 0) {
                     btnsHtml += `<div style="color:#111; text-align:center; font-weight:bold; margin-bottom:8px; font-size:14px;">👉 ${tType3}可接單的預約時段 (點擊切換)：</div>`;
-                    const top5 = availableWindows.slice(0, 5);
+                    const top5 = _openFilteredWindows.slice(0, 5);
                     top5.forEach(tw => {
                         const durationSec = (tw.endTime && tw.startTime) ? (tw.endTime - tw.startTime) * 60 : 1800;
                         const sd = new Date(tw.startTimeSeconds * 1000);
@@ -12670,9 +13292,10 @@ function showToast(msg) {
             <svg width="24px" height="24px" viewBox="0 0 24 24" fill="none"><path d="M17 11.7V14.9L12 11.1L7 14.9V11.7L12 7.9L17 11.7Z" fill="#333" transform="rotate(180, 12, 12)"></path></svg>
         </div>
     </div>
-    <div id="modalDiscountNotice" style="margin-top:-8px; margin-bottom:20px; font-size:14px; font-weight:bold; color:#e11d48; text-align:right;"></div>
+    <div id="modalDiscountNotice" style="margin-top:-8px; margin-bottom:12px; font-size:14px; font-weight:bold; color:#e11d48; text-align:right;"></div>
+    <div id="modalStatusRestrictionBanner" style="display:none; margin-bottom:12px; padding:10px 12px; border-radius:8px; background:#fff7ed; border:1px solid #fdba74; color:#9a3412; font-size:13px; font-weight:bold; text-align:center; line-height:1.5;"></div>
     <button onclick="confirmTimePicker('SCHEDULE')" style="width:100%; padding:15px; background:#10b981; color:#fff; border:none; border-radius:8px; font-size:16px; font-weight:bold; margin-bottom:10px; cursor:pointer;">預約訂單</button>
-    <button onclick="confirmTimePicker('ASAP')" style="width:100%; padding:15px; background:#eee; color:#000; border:none; border-radius:8px; font-size:16px; font-weight:bold; cursor:pointer;">🚀 即時訂單</button>
+    <button id="modalAsapBtn" onclick="confirmTimePicker('ASAP')" style="width:100%; padding:15px; background:#eee; color:#000; border:none; border-radius:8px; font-size:16px; font-weight:bold; cursor:pointer;">🚀 即時訂單</button>
   </div>
 </div>
 
@@ -13534,10 +14157,26 @@ async function loadServerStatusDot() {
         updateStatusDot(data.type);
         if (prevType && prevType !== data.type) {
             const cv = document.getElementById('checkoutView');
-            if (cv && cv.style.display !== 'none' && !window.isGroceryStore && typeof openCheckoutSummary === 'function') {
-                if (typeof isPlan300Eligible === 'function' && window.currentSelectedPlan === '300' && !isPlan300Eligible()) {
-                    window.currentSelectedPlan = '150';
-                    openCheckoutSummary();
+            if (cv && cv.style.display !== 'none') {
+                if (!window.isGroceryStore && typeof openCheckoutSummary === 'function') {
+                    if (typeof isPlan300Eligible === 'function' && window.currentSelectedPlan === '300' && !isPlan300Eligible()) {
+                        window.currentSelectedPlan = '150';
+                        openCheckoutSummary();
+                    }
+                }
+                if (typeof validateSelectedTimeAgainstServerStatus === 'function') {
+                    const srvChk = validateSelectedTimeAgainstServerStatus();
+                    if (!srvChk.valid && srvChk.reason !== 'CLOSED' && typeof showServerStatusSlotModal === 'function') {
+                        showServerStatusSlotModal({
+                            validationResult: srvChk,
+                            preferStoreWindows: true,
+                            actionLabel: '繼續結帳',
+                            onApplied: () => {
+                                if (window.isGroceryStore && typeof openGroceryCheckoutSummary === 'function') openGroceryCheckoutSummary();
+                                else if (typeof openCheckoutSummary === 'function') openCheckoutSummary();
+                            }
+                        });
+                    }
                 }
             }
         }
@@ -14301,6 +14940,14 @@ window.searchStores = async function() {
         }
         await window.searchAddress(true);
         if (!isAddressSet) return;
+    }
+    if (typeof ensureValidScheduleForServerStatus === 'function') {
+        const ok = await ensureValidScheduleForServerStatus({
+            preferStoreWindows: false,
+            actionLabel: '搜尋',
+            onValidProceed: () => window.searchStores()
+        });
+        if (!ok) return;
     }
     if (_baseSearchStores) return _baseSearchStores.apply(this, arguments);
 };
