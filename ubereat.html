@@ -3248,7 +3248,7 @@ async function showServerStatusSlotModal({ validationResult, preferStoreWindows 
         if (v.reason === 'TOO_EARLY') {
             descHtml = `目前為<b style="color:#d68910;">休息中</b>，您選擇的時間太早（限制最少須為 <b style="color:#d81b43;">3 小時以後</b>）。<br>請重新選擇以下可預約時間：`;
         } else {
-            descHtml = `目前為<b style="color:#d68910;">休息中</b>，無法接收即時訂單，僅接受最少 <b style="color:#d81b43;">3 小時以後</b>的預約。<br>請選擇最近的 <b style="color:#111;">10 個可預約時間</b>，選取後將自動切換並繼續${escapeHTML(actionLabel)}：`;
+            descHtml = `目前為<b style="color:#d68910;">休息中</b>，無法接收即時訂單<br>僅接受最少 <b style="color:#d81b43;">3 小時以後</b>的預約。<br>請選擇最近可預約時間進行預訂`;
         }
     }
 
