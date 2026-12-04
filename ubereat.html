@@ -2972,6 +2972,9 @@ function confirmTimePicker(mode, skipSearch = false, force = false) {
 // 忙碌中 / 休息中(3小時限制) 強制預約時段檢查與 10 個最近時段選單
 // ============================================================
 async function ensureServerStatusReady(forceFresh = false) {
+    if (!forceFresh && typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) {
+        return getServerScheduleConstraint();
+    }
     if ((forceFresh || !window.lastServerStoreStatus || !window.lastServerStoreStatus.type) && typeof loadServerStatusDot === 'function') {
         try { await loadServerStatusDot(); } catch (e) {}
     }
@@ -3284,10 +3287,12 @@ async function showServerStatusSlotModal({ validationResult, preferStoreWindows 
 window.showServerStatusSlotModal = showServerStatusSlotModal;
 
 async function ensureValidScheduleForServerStatus({ preferStoreWindows = false, actionLabel = '繼續', onValidProceed = null, forceFreshStatus = false } = {}) {
+    if (!forceFreshStatus && typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) {
+        return true;
+    }
     await ensureServerStatusReady(forceFreshStatus);
     const check = validateSelectedTimeAgainstServerStatus();
     if (check.valid) {
-        if (typeof onValidProceed === 'function') await onValidProceed();
         return true;
     }
     if (check.reason === 'CLOSED') {
@@ -4923,6 +4928,7 @@ async function searchStores() {
         if (currentVert !== 'SHOP' && (typeof isPickupFreeDeliveryEnabled === 'function' && isPickupFreeDeliveryEnabled())) {
             triggerPickupSupplement(q, window.suggestionStores, currentVert, sessionToken);
         }
+        window._searchLock = false;
         return;
     }
 
@@ -9408,6 +9414,7 @@ costRes.bins.forEach((bin, bIdx) => {
               food_notes: foodNotes,
               items: structuredItems,
               bins: splitBins,
+              bypass_closed_code: (typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? '5318' : '',
               delivery_info: {
                   address: (typeof addr !== 'undefined' && addr) ? addr : '',
                   lat: (typeof currentLat !== 'undefined') ? currentLat : null,
@@ -9420,6 +9427,7 @@ costRes.bins.forEach((bin, bIdx) => {
                   food_notes: foodNotes,
                   plan_type: planTypeSub,
                   coupon_type: cTypeSub,
+                  bypass_closed_code: (typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? '5318' : '',
                   schedule_data: (function() {
                       try {
                           const schedElem = document.getElementById('scheduleTime');
@@ -12705,8 +12713,16 @@ function buildSplitSuggestionHtml(result) {
             console.error('localStorage error', e);
         }
         window.closeBypassPasswordModal();
+        if (typeof clearHardModalLock === 'function') clearHardModalLock();
+        window._searchLock = false;
         const overlay = document.getElementById('errorModalOverlay');
         if (overlay) overlay.style.display = 'none';
+        const asapBtn = document.getElementById('modalAsapBtn');
+        if (asapBtn) asapBtn.style.display = 'block';
+        const bannerEl = document.getElementById('modalStatusRestrictionBanner');
+        if (bannerEl) { bannerEl.style.display = 'none'; bannerEl.innerText = ''; }
+        if (typeof renderDates === 'function') renderDates();
+        if (typeof updateTriggerText === 'function') updateTriggerText();
         if (typeof showToast === 'function') {
             showToast('🔓 已解除暫時無法接單限制');
         }
