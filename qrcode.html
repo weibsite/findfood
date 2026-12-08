@@ -84,7 +84,6 @@
     opacity: 1 !important;
     display: block;
   }
-  .qr-box svg * { opacity: 1 !important; }
   .waiting {
     color: #86868b;
     font-size: 16px;
@@ -109,6 +108,60 @@
     word-break: break-all;
     text-align: center;
   }
+  .cam-controls {
+    width: 100%;
+    max-width: 380px;
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+  }
+  .cam-btn {
+    flex: 1;
+    background: #0a84ff;
+    color: #fff;
+    border: none;
+    border-radius: 14px;
+    padding: 12px 14px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .cam-btn.secondary {
+    background: #2c2c2e;
+    color: #f5f5f7;
+    border: 1px solid #3a3a3c;
+  }
+  .cam-btn.danger {
+    background: #ff453a;
+    color: #fff;
+  }
+  .cam-btn:active { opacity: 0.8; }
+  .cam-wrap {
+    width: 100%;
+    max-width: 380px;
+    margin-top: 12px;
+    border-radius: 22px;
+    overflow: hidden;
+    background: #000;
+    border: 1px solid #2c2c2e;
+    display: none;
+    position: relative;
+  }
+  .cam-wrap.active { display: block; }
+  #camVideo {
+    width: 100%;
+    height: 300px;
+    object-fit: cover;
+    display: block;
+    background: #000;
+  }
+  .cam-status {
+    padding: 8px 12px;
+    font-size: 12px;
+    color: #a1a1a6;
+    background: #1c1c1e;
+    text-align: center;
+  }
 </style>
 </head>
 <body>
@@ -127,6 +180,17 @@
     <div id="hint" class="hint"> Pay 即時掃碼</div>
     <div id="meta" class="meta">尚未收到條碼</div>
   </div>
+
+  <div class="cam-controls">
+    <button id="camToggleBtn" class="cam-btn" type="button">📷 開啟相機</button>
+    <button id="camFlipBtn" class="cam-btn secondary" type="button" style="display:none;">🔄 切換鏡頭</button>
+  </div>
+
+  <div id="camWrap" class="cam-wrap">
+    <video id="camVideo" autoplay muted playsinline webkit-playsinline></video>
+    <div id="camStatus" class="cam-status">相機預覽中</div>
+  </div>
+
   <div id="endpointInfo" class="endpoint-info"></div>
 
 <script>
@@ -137,7 +201,6 @@
   const paramServer = urlParams.get('server');
   const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 
-  // 預設：本機網頁連 127.0.0.1:8000，其餘（如 GitHub Pages、api.9ysong.shop、手機開啟）連 https://api.9ysong.shop
   let currentBaseUrl = paramServer || localStorage.getItem('applepay_live_server') || (isLocalHost ? LOCAL_ORIGIN : REMOTE_ORIGIN);
 
   const dot = document.getElementById('dot');
@@ -254,6 +317,98 @@
   });
 
   connect();
+
+  // =========================================================
+  // 📷 iOS Safari 相容網頁相機預覽控制
+  // =========================================================
+  const camToggleBtn = document.getElementById('camToggleBtn');
+  const camFlipBtn = document.getElementById('camFlipBtn');
+  const camWrap = document.getElementById('camWrap');
+  const camVideo = document.getElementById('camVideo');
+  const camStatus = document.getElementById('camStatus');
+
+  let camStream = null;
+  let camFacing = 'environment'; // 預設後置鏡頭
+
+  // 確保 iOS Safari 內嵌播放屬性完整
+  camVideo.setAttribute('playsinline', '');
+  camVideo.setAttribute('webkit-playsinline', '');
+  camVideo.setAttribute('autoplay', '');
+  camVideo.setAttribute('muted', '');
+  camVideo.muted = true;
+
+  function stopCamera() {
+    if (camStream) {
+      camStream.getTracks().forEach((t) => {
+        try { t.stop(); } catch (e) {}
+      });
+      camStream = null;
+    }
+    camVideo.srcObject = null;
+    camWrap.classList.remove('active');
+    camToggleBtn.textContent = '📷 開啟相機';
+    camToggleBtn.classList.remove('danger');
+    camFlipBtn.style.display = 'none';
+  }
+
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      camWrap.classList.add('active');
+      camStatus.textContent = '此網址不支援相機（iOS Safari 必須在 HTTPS 或 localhost 下才能開啟相機）';
+      return;
+    }
+
+    stopCamera();
+    camWrap.classList.add('active');
+    camStatus.textContent = '正在請求相機權限...';
+
+    const constraints = {
+      audio: false,
+      video: {
+        facingMode: { ideal: camFacing },
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
+      }
+    };
+
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia(constraints);
+      camVideo.srcObject = camStream;
+      await camVideo.play();
+      camToggleBtn.textContent = '⏹ 關閉相機';
+      camToggleBtn.classList.add('danger');
+      camFlipBtn.style.display = 'block';
+      camStatus.textContent = camFacing === 'environment' ? '後置鏡頭預覽中' : '前置鏡頭預覽中';
+    } catch (err) {
+      // 若指定 ideal facingMode 失敗，退回最簡 video: true 再試一次（相容舊版 iOS）
+      try {
+        camStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+        camVideo.srcObject = camStream;
+        await camVideo.play();
+        camToggleBtn.textContent = '⏹ 關閉相機';
+        camToggleBtn.classList.add('danger');
+        camFlipBtn.style.display = 'block';
+        camStatus.textContent = '相機預覽中（預設鏡頭）';
+      } catch (err2) {
+        camStatus.textContent = `無法開啟相機：${err2.name || err2.message}`;
+      }
+    }
+  }
+
+  camToggleBtn.addEventListener('click', () => {
+    if (camStream) {
+      stopCamera();
+    } else {
+      startCamera();
+    }
+  });
+
+  camFlipBtn.addEventListener('click', () => {
+    camFacing = camFacing === 'environment' ? 'user' : 'environment';
+    startCamera();
+  });
+
+  window.addEventListener('pagehide', stopCamera);
 </script>
 </body>
 </html>
