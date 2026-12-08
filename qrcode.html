@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Apple Pay 行動條碼即時直播</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body {
+    min-height: 100vh;
+    background: #111113;
+    color: #f5f5f7;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .top-bar {
+    width: 100%;
+    max-width: 380px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+    gap: 8px;
+  }
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: #a1a1a6;
+  }
+  .dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #ff453a;
+    flex-shrink: 0;
+    transition: background 0.2s;
+  }
+  .dot.online { background: #30d158; box-shadow: 0 0 8px rgba(48,209,88,0.6); }
+  .env-btn {
+    background: #2c2c2e;
+    color: #e5e5ea;
+    border: 1px solid #3a3a3c;
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .env-btn:active { opacity: 0.75; }
+  .card {
+    width: 100%;
+    max-width: 380px;
+    background: #ffffff;
+    color: #1d1d1f;
+    border-radius: 28px;
+    padding: 28px 24px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    transition: box-shadow 0.25s ease;
+  }
+  .card.flash {
+    box-shadow: 0 0 0 4px #30d158, 0 20px 50px rgba(0,0,0,0.45);
+  }
+  .qr-box {
+    width: 300px;
+    height: 300px;
+    max-width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .qr-box svg {
+    width: 100% !important;
+    height: 100% !important;
+    opacity: 1 !important;
+    display: block;
+  }
+  .qr-box svg * { opacity: 1 !important; }
+  .waiting {
+    color: #86868b;
+    font-size: 16px;
+    line-height: 1.6;
+    padding: 40px 12px;
+  }
+  .hint {
+    margin-top: 16px;
+    font-size: 18px;
+    font-weight: 700;
+    color: #1d1d1f;
+  }
+  .meta {
+    margin-top: 8px;
+    font-size: 12px;
+    color: #6e6e73;
+  }
+  .endpoint-info {
+    margin-top: 14px;
+    font-size: 11px;
+    color: #636366;
+    word-break: break-all;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+  <div class="top-bar">
+    <div class="status-bar">
+      <span id="dot" class="dot"></span>
+      <span id="connText">正在連線伺服器...</span>
+    </div>
+    <button id="envBtn" class="env-btn" type="button">切換線路</button>
+  </div>
+
+  <div id="card" class="card">
+    <div id="qrBox" class="qr-box">
+      <div class="waiting">等待電腦端觸發 Apple Pay 付款條碼…</div>
+    </div>
+    <div id="hint" class="hint"> Pay 即時掃碼</div>
+    <div id="meta" class="meta">尚未收到條碼</div>
+  </div>
+  <div id="endpointInfo" class="endpoint-info"></div>
+
+<script>
+  const REMOTE_ORIGIN = 'https://api.9ysong.shop';
+  const LOCAL_ORIGIN = 'http://127.0.0.1:8000';
+
+  const urlParams = new URLSearchParams(window.location.search);
+  const paramServer = urlParams.get('server');
+  const isLocalHost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+
+  // 預設：本機網頁連 127.0.0.1:8000，其餘（如 GitHub Pages、api.9ysong.shop、手機開啟）連 https://api.9ysong.shop
+  let currentBaseUrl = paramServer || localStorage.getItem('applepay_live_server') || (isLocalHost ? LOCAL_ORIGIN : REMOTE_ORIGIN);
+
+  const dot = document.getElementById('dot');
+  const connText = document.getElementById('connText');
+  const envBtn = document.getElementById('envBtn');
+  const card = document.getElementById('card');
+  const qrBox = document.getElementById('qrBox');
+  const hint = document.getElementById('hint');
+  const meta = document.getElementById('meta');
+  const endpointInfo = document.getElementById('endpointInfo');
+
+  let ws = null;
+  let pingTimer = null;
+  let reconnectTimer = null;
+  let lastSeq = -1;
+
+  function getWsUrl(baseUrl) {
+    const u = new URL(baseUrl);
+    const wsProto = u.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${wsProto}//${u.host}/ws/applepay`;
+  }
+
+  function updateEnvUi() {
+    const isLocal = currentBaseUrl.includes('127.0.0.1') || currentBaseUrl.includes('localhost');
+    envBtn.textContent = isLocal ? '目前：本機 (切外網)' : '目前：外網 (切本機)';
+    endpointInfo.textContent = `WS: ${getWsUrl(currentBaseUrl)}`;
+  }
+
+  function renderState(data) {
+    if (!data) return;
+    if (data.status === 'active' && data.svg) {
+      if (data.seq !== lastSeq) {
+        qrBox.innerHTML = data.svg;
+        lastSeq = data.seq;
+        card.classList.add('flash');
+        setTimeout(() => card.classList.remove('flash'), 600);
+        if (navigator.vibrate) {
+          try { navigator.vibrate(80); } catch (e) {}
+        }
+      }
+      hint.textContent = '請使用 iPhone 相機掃描';
+      meta.textContent = `已更新 ${data.updated_at || ''} · #${data.seq}`;
+    } else {
+      lastSeq = data.seq || 0;
+      qrBox.innerHTML = '<div class="waiting">等待電腦端觸發 Apple Pay 付款條碼…</div>';
+      hint.textContent = ' Pay 即時掃碼';
+      meta.textContent = data.updated_at ? `已關閉 (${data.updated_at})` : '待機中';
+    }
+  }
+
+  async function pullLatest() {
+    try {
+      const res = await fetch(`${currentBaseUrl}/api/applepay/qr`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        renderState(data);
+      }
+    } catch (e) {}
+  }
+
+  function connect() {
+    clearTimeout(reconnectTimer);
+    clearInterval(pingTimer);
+    if (ws) {
+      try { ws.onclose = null; ws.close(); } catch (e) {}
+    }
+
+    updateEnvUi();
+    const wsUrl = getWsUrl(currentBaseUrl);
+    connText.textContent = '正在連線伺服器...';
+    dot.classList.remove('online');
+
+    ws = new WebSocket(wsUrl);
+    ws.onopen = () => {
+      dot.classList.add('online');
+      connText.textContent = '直播已連線 · 即時監聽中';
+      pullLatest();
+      pingTimer = setInterval(() => {
+        if (ws && ws.readyState === WebSocket.OPEN) ws.send('ping');
+      }, 20000);
+    };
+    ws.onmessage = (ev) => {
+      try {
+        renderState(JSON.parse(ev.data));
+      } catch (e) {}
+    };
+    ws.onclose = () => {
+      dot.classList.remove('online');
+      connText.textContent = '連線中斷，1.5 秒後重連...';
+      clearInterval(pingTimer);
+      reconnectTimer = setTimeout(connect, 1500);
+    };
+    ws.onerror = () => {
+      try { ws.close(); } catch (e) {}
+    };
+  }
+
+  envBtn.addEventListener('click', () => {
+    const isLocal = currentBaseUrl.includes('127.0.0.1') || currentBaseUrl.includes('localhost');
+    currentBaseUrl = isLocal ? REMOTE_ORIGIN : LOCAL_ORIGIN;
+    localStorage.setItem('applepay_live_server', currentBaseUrl);
+    lastSeq = -1;
+    connect();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        connect();
+      } else {
+        pullLatest();
+      }
+    }
+  });
+
+  connect();
+</script>
+</body>
+</html>
