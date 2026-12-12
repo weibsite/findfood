@@ -4880,6 +4880,8 @@ async function searchStores() {
 
     // 切換到 ListView
 
+    window._savedListScrollY = 0;
+
     currentView = 'list';
 
     const mbBtn = document.getElementById('mainBackBtn') || document.getElementById('heroBackBtn');
@@ -5097,6 +5099,8 @@ async function searchStoresPickup(q) {
     document.getElementById('homeView').style.display = 'none';
     document.getElementById('storeView').style.display = 'none';
     document.getElementById('listView').style.display = 'block';
+    window._savedListScrollY = 0;
+    window.scrollTo(0, 0);
 
     const statusEl = document.getElementById('status');
     const resultsEl = document.getElementById('results');
@@ -10400,7 +10404,42 @@ const note = document.getElementById('modalNote').value.trim();
 
 
 
+  window._savedListScrollY = 0;
+
+  function saveListScrollPosition() {
+    try {
+      const lv = document.getElementById('listView');
+      const isListVisible = lv ? (lv.style.display !== 'none') : false;
+      if ((typeof currentView !== 'undefined' && currentView === 'list') || isListVisible) {
+        const resultsDiv = document.getElementById('results');
+        const html = resultsDiv ? resultsDiv.innerHTML : '';
+        if (html && !html.includes('<div class="spinner"></div>')) {
+          window._savedListScrollY = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+        }
+      }
+    } catch (e) {}
+  }
+
+  function restoreListScrollPosition() {
+    const targetY = (typeof window._savedListScrollY === 'number' && window._savedListScrollY > 0) ? window._savedListScrollY : 0;
+    if (targetY <= 0) return;
+    const applyScroll = () => {
+      if (typeof currentView !== 'undefined' && currentView !== 'list') return;
+      window.scrollTo(0, targetY);
+    };
+    applyScroll();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        applyScroll();
+        setTimeout(applyScroll, 60);
+      });
+    } else {
+      setTimeout(applyScroll, 60);
+    }
+  }
+
   function goHome() {
+    window._savedListScrollY = 0;
     window._openStoreSeq = (window._openStoreSeq || 0) + 1;
     window._openStoreInFlight = false;
     if (typeof setOpenStoreShield === 'function') setOpenStoreShield(false);
@@ -10461,6 +10500,8 @@ const note = document.getElementById('modalNote').value.trim();
     document.getElementById('homeView').style.display = 'none';
 
     document.getElementById('listView').style.display = 'block';
+
+    restoreListScrollPosition();
 
   }
 
@@ -10593,6 +10634,7 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
         return;
     }
 
+    if (typeof saveListScrollPosition === 'function') saveListScrollPosition();
     window._openStoreInFlight = true;
     const callSeq = (window._openStoreSeq = (window._openStoreSeq || 0) + 1);
     if (typeof setOpenStoreShield === 'function') setOpenStoreShield(true);
@@ -10849,6 +10891,7 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
       if (json.status === 'failure') {
 
         resultsDiv.innerHTML = oldHtml;
+        if (typeof restoreListScrollPosition === 'function') restoreListScrollPosition();
 
         throw new Error(json.data ? json.data.message : '取得菜單失敗');
 
@@ -11195,6 +11238,7 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
                   const waitNotice = effectiveDisplayTime ? `需要等到 <b>${escapeHTML(effectiveDisplayTime)}</b> 才能送出訂單` : `無法接收即時訂單`;
                   showModal('無法接單', `此${tType2}目前尚未營業，且未提供預約時段，${waitNotice}。`, true, `<button onclick="document.getElementById('errorModalOverlay').style.display='none';" style="margin-top:15px; background:#f43f5e; color:#fff; border:none; border-radius:8px; padding:12px; width:100%; font-size:15px; font-weight:bold; cursor:pointer;">我知道了</button>`, true);
                   resultsDiv.innerHTML = oldHtml;
+                  if (typeof restoreListScrollPosition === 'function') restoreListScrollPosition();
                   return;
               }
           }
@@ -11213,6 +11257,7 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
             showModal('錯誤', '您尚未選擇預計訂餐時段，請重新選擇。');
 
             resultsDiv.innerHTML = oldHtml;
+            if (typeof restoreListScrollPosition === 'function') restoreListScrollPosition();
 
             return;
 
@@ -12988,6 +13033,7 @@ function buildSplitSuggestionHtml(result) {
         currentView = 'list';
         const mbBtn = document.getElementById('mainBackBtn') || document.getElementById('heroBackBtn');
         if (mbBtn) mbBtn.style.visibility = 'visible';
+        if (typeof restoreListScrollPosition === 'function') restoreListScrollPosition();
     }
 
     if (typeof updateCartBadge === 'function') updateCartBadge();
