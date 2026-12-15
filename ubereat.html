@@ -437,11 +437,6 @@
           <div id="addrResults" class="addr-results" style="margin:0; gap:6px;"></div>
         </div>
       </div>
-      <!-- 限定 8 縣市 D 券即時提示徽章 -->
-      <div id="dCountyNoticeBadge" style="display:none; margin:8px 16px 4px; padding:7px 12px; background:#fef3c7; border:1px solid #fcd34d; border-radius:10px; font-size:12.5px; color:#b45309; font-weight:700; align-items:center; gap:6px;">
-        <span>📍</span>
-        <span>已偵測到特惠地區 (苗/彰/投/嘉/雲/南/屏/宜)，已為您自動套用限定 D 券！</span>
-      </div>
       <div style="display:flex; align-items:center; gap:14px; padding:14px 16px; cursor:pointer;" onclick="openTimePickerModal()">
         <div style="width:44px; height:44px; border-radius:14px; background:#f5f0ee; color:#44403c; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
           <svg aria-hidden="true" fill="none" height="22" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" viewBox="0 0 24 24" width="22"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
@@ -3503,22 +3498,41 @@ window.addrDebounceTimer = null;
       return false;
   }
 
-  function updateDCountyNoticeBadge(addr) {
-      const badge = document.getElementById('dCountyNoticeBadge');
-      if (!badge) return;
-      if (isAddressEligibleForCouponD(addr)) {
-          badge.style.display = 'flex';
-      } else {
-          badge.style.display = 'none';
+  function getMinOrderLimit(addressOverride) {
+      if (typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) {
+          return 0;
       }
+      let addrCheck = (typeof addressOverride === 'string' && addressOverride.trim())
+          ? addressOverride.trim()
+          : '';
+      if (!addrCheck) {
+          const checkoutEl = document.getElementById('checkoutAddrInput');
+          const groceryEl = document.getElementById('groceryAddrInput');
+          const addrInputEl = document.getElementById('addrInput');
+          addrCheck = (checkoutEl && checkoutEl.value.trim())
+              || (groceryEl && groceryEl.value.trim())
+              || (addrInputEl && addrInputEl.value.trim())
+              || (typeof currentAddrTitle !== 'undefined' ? currentAddrTitle : '')
+              || (window.groupBuyData && window.groupBuyData.address)
+              || '';
+      }
+      if (typeof normalizeAddress === 'function') {
+          addrCheck = normalizeAddress(addrCheck);
+      } else {
+          addrCheck = addrCheck.replace(/^📍\s*/, '').trim();
+      }
+      if (typeof isAddressEligibleForCouponD === 'function' && isAddressEligibleForCouponD(addrCheck)) {
+          return 99;
+      }
+      return 129;
   }
+  window.getMinOrderLimit = getMinOrderLimit;
 
   function handleAddrInput() {
 
     isAddressSet = false;
 
     updateAddrTitleState('default');
-    updateDCountyNoticeBadge(document.getElementById('addrInput')?.value);
 
     
 
@@ -3541,7 +3555,6 @@ window.addrDebounceTimer = null;
     clearTimeout(window.addrDebounceTimer);
 
     const q = document.getElementById('addrInput').value.trim();
-    updateDCountyNoticeBadge(q);
 
     if (q) {
 
@@ -8798,8 +8811,15 @@ async function _sendOrderToLine(forceSubmit = false) {
               isASAPCheckout = true; // 3小時內的預約單視同即時單標準
           }
       }
-      // 🌟 連續點擊圖片輸入密碼 5318 解鎖之使用者，不限制金額（0元），一般使用者滿 99
-      let minOrderLimit = (typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? 0 : 99;
+      // 🌟 連續點擊圖片輸入密碼 5318 解鎖之使用者，不限制金額（0元）；限定 8 縣市滿 99，其餘地區滿 129
+      let minAddrEl = document.getElementById(prefix + 'AddrInput');
+      let minAddrVal = minAddrEl ? minAddrEl.value.trim() : (document.getElementById('addrInput') ? document.getElementById('addrInput').value.trim() : '');
+      if (!minAddrVal && window.currentGroupBuyId && window.groupBuyData?.address) {
+          minAddrVal = window.groupBuyData.address;
+      }
+      let minOrderLimit = (typeof getMinOrderLimit === 'function')
+          ? getMinOrderLimit(minAddrVal)
+          : ((typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? 0 : 129);
 
       if (minOrderLimit > 0 && foodTotal < minOrderLimit) {
         hideOrderWaitingOverlay(); hideGroceryWaitingOverlay();
@@ -12551,7 +12571,9 @@ function normalizeAddress(addr) {
               isASAP = true;
           }
       }
-      let binLimit = (typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? 0 : 99;
+      let binLimit = (typeof getMinOrderLimit === 'function')
+          ? getMinOrderLimit()
+          : ((typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? 0 : 129);
       
       let validSplit = true;
       for (let bin of bins) {
