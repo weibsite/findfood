@@ -540,6 +540,8 @@
 
     <div id="results" class="grid"></div>
 
+    <div id="freeZoneFooter" style="display:none; padding: 14px 16px 24px 16px; text-align:center;"></div>
+
   </div>
 
 
@@ -4395,25 +4397,28 @@ function generateStoreListHTML(stores, q, currentVertical) {
       }
 
       const unSchedulableStores = JSON.parse(localStorage.getItem('unSchedulableStores') || '[]');
+      const resolvedVertical = currentVertical || 'RESTAURANTS';
+      window._lastRenderedListCtx = {
+          stores: stores.slice(),
+          q: q || '',
+          vertical: resolvedVertical
+      };
 
       if(statusEl) {
           const keyword = (q || '').trim();
           const safeKw = typeof escapeHTML === 'function' ? escapeHTML(keyword) : keyword;
-          let t = currentVertical === 'SHOP'
+          let t = resolvedVertical === 'SHOP'
               ? (keyword ? `找到與${safeKw}相關的店家：` : `為您找到 ${stores.length} 家生鮮雜貨：`)
               : (keyword ? `找到與${safeKw}相關的餐廳：` : `為您找到 ${stores.length} 家餐廳：`);
-          if (currentVertical === 'SHOP' && typeof scheduleMode !== 'undefined' && scheduleMode === 'SCHEDULE') {
+          if (resolvedVertical === 'SHOP' && typeof scheduleMode !== 'undefined' && scheduleMode === 'SCHEDULE') {
               const canSwitchAsapLink2 = !(typeof isAsapBlockedByServerStatus === 'function' && isAsapBlockedByServerStatus());
               const asapLinkHtml2 = canSwitchAsapLink2 ? ` <a href="javascript:void(0);" onclick="if(typeof confirmTimePicker==='function') confirmTimePicker('ASAP');" style="color:#f43f5e; text-decoration:underline; font-weight:bold; margin-left:5px;">切換成立刻再搜尋一次?</a>` : '';
               t += `<div style="font-size:14px; margin-top:5px;"><span style="color:#d81b43;">(未顯示代表無法預約)</span>${asapLinkHtml2}</div>`;
           }
-          if (currentVertical !== 'SHOP') {
-              const safeQ = (q || '').replace(/'/g, "\\\'").replace(/"/g, '&quot;');
-              const freeZoneBtn = (typeof isPickupFreeDeliveryEnabled === 'function' && isPickupFreeDeliveryEnabled())
-                  ? `<button onclick="searchStoresPickup('${safeQ}')" style="background:#ff9800; color:#fff; border:none; padding:5px 12px; border-radius:15px; font-weight:bold; cursor:pointer; font-size:13px; margin-left:10px; flex-shrink:0;">前往免運專區</button>`
-                  : '';
-              t = `<div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
-                     <div>${t}</div>
+          if (resolvedVertical !== 'SHOP') {
+              const freeZoneBtn = `<button type="button" id="freeDeliveryZoneBtn" onclick="startFreeDeliveryZoneFilter()" style="background:#059669; color:#fff; border:none; padding:6px 14px; border-radius:999px; font-weight:700; cursor:pointer; font-size:13px; margin-left:10px; flex-shrink:0; box-shadow:0 2px 6px rgba(5,150,105,0.28);">免運費專區</button>`;
+              t = `<div style="display:flex; justify-content:space-between; align-items:center; width:100%; gap:8px; flex-wrap:wrap; padding:0 12px; box-sizing:border-box;">
+                     <div style="text-align:left;">${t}</div>
                      ${freeZoneBtn}
                    </div>`;
           }
@@ -4421,8 +4426,14 @@ function generateStoreListHTML(stores, q, currentVertical) {
       }
 
       return stores.map(s => {
-        const cardState = parseStoreListCardState(s, unSchedulableStores, (typeof currentVertical !== 'undefined' ? currentVertical : 'RESTAURANTS'));
+        const cardState = parseStoreListCardState(s, unSchedulableStores, resolvedVertical);
+        return renderStoreCardHTML(s, cardState);
+      }).join('');
+}
+
+function renderStoreCardHTML(s, cardState, options = {}) {
         const { imgUrl, rating, name, isClosed, metaText, isBad, isPickup, etdText } = cardState;
+        const verifiedFree = Boolean(options && options.verifiedFree);
 
         // 加上 grayscale 讓圖片反灰
         const style = (isBad || isClosed) ? 'filter: grayscale(100%); opacity: 0.85;' : '';
@@ -4444,6 +4455,9 @@ function generateStoreListHTML(stores, q, currentVertical) {
             // 右上按照優惠專區格式 (顯示抵達時間)
             etaBadgeHtml = `<div style="position:absolute; top:8px; right:8px; background:rgba(0,0,0,0.75); color:#fff; padding:6px 14px; border-radius:20px; font-size:20px; font-weight:bold; letter-spacing:0.5px; z-index:3; box-shadow:0 2px 6px rgba(0,0,0,0.3);">${escapeHTML(etdText)}</div>`;
         } else {
+            if (verifiedFree) {
+                freeDeliveryBadge = `<div style="position:absolute; top:8px; left:8px; background:rgba(0,0,0,0.78); color:#00cc66; padding:6px 14px; border-radius:20px; font-size:18px; font-weight:bold; letter-spacing:0.5px; z-index:3; box-shadow:0 2px 6px rgba(0,0,0,0.3);">免運費</div>`;
+            }
             if (metaText && !isClosed && !isBad) {
                 etaBadgeHtml = `<div style="position:absolute; top:8px; right:8px; background:rgba(0,0,0,0.75); color:#fff; padding:6px 14px; border-radius:20px; font-size:20px; font-weight:bold; letter-spacing:0.5px; z-index:3; display:flex; align-items:center; gap:6px; box-shadow:0 2px 6px rgba(0,0,0,0.3);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="margin-top:-1px;"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>${escapeHTML(metaText.replace('預計 ', ''))}</div>`;
             }
@@ -4452,6 +4466,11 @@ function generateStoreListHTML(stores, q, currentVertical) {
         let metaDisplay = `⭐ ${escapeHTML(rating)}`;
         if (isPickup) {
             metaDisplay += ` &nbsp;|&nbsp; <span style="color:#ff9800; font-weight:bold;">免運專區外送加成$0</span>`;
+        } else if (verifiedFree) {
+            metaDisplay += ` &nbsp;|&nbsp; <span style="color:#059669; font-weight:bold;">免外送加成 $0</span>`;
+            if (metaText) {
+                metaDisplay += ` &nbsp;|&nbsp; <span style="color:#e67e22; font-weight:bold;">${escapeHTML(metaText)}</span>`;
+            }
         } else if (metaText) {
             metaDisplay += ` &nbsp;|&nbsp; <span style="color:#e67e22; font-weight:bold;">${escapeHTML(metaText)}</span>`;
         }
@@ -4487,9 +4506,552 @@ function generateStoreListHTML(stores, q, currentVertical) {
           </div>
 
         `;
-
-      }).join('');
 }
+
+// ============================================================
+// 【免運費專區：排程瀏覽速度驗證運費，只保留免加成費餐廳】
+// ============================================================
+window._fareVerifyCache = window._fareVerifyCache || {};
+window._freeZoneState = window._freeZoneState || {
+    active: false,
+    running: false,
+    pausedReason: '',
+    runId: 0,
+    abortController: null,
+    q: '',
+    vertical: 'RESTAURANTS',
+    originStores: [],
+    candidates: [],
+    cursor: 0,
+    eligibleTotal: 0,
+    skippedLocal: 0,
+    verifiedFreeStores: [],
+    waveNetworkCount: 0,
+    waveFoundCount: 0,
+    consecutiveErrors: 0,
+    currentStoreName: '',
+    timerId: null
+};
+
+function getFareVerifyScheduleKey() {
+    if (typeof getCurrentSearchScheduleKey === 'function') {
+        return getCurrentSearchScheduleKey();
+    }
+    return (typeof scheduleMode !== 'undefined' && scheduleMode === 'SCHEDULE') ? 'SCHEDULE' : 'ASAP';
+}
+
+function getFareVerifyCacheKey(storeUuid) {
+    const norm = (typeof decodeStoreUuid === 'function') ? (decodeStoreUuid(storeUuid) || storeUuid) : storeUuid;
+    const rLat = (typeof currentLat === 'number' && !isNaN(currentLat)) ? currentLat.toFixed(3) : String(currentLat || '');
+    const rLng = (typeof currentLng === 'number' && !isNaN(currentLng)) ? currentLng.toFixed(3) : String(currentLng || '');
+    return `${rLat}_${rLng}_${getFareVerifyScheduleKey()}_${norm}`;
+}
+
+function buildStoreFareCheckPayload(storeUuid, isBatch = false) {
+    const normalizedStoreUuid = (typeof decodeStoreUuid === 'function') ? (decodeStoreUuid(storeUuid) || storeUuid) : storeUuid;
+    const feePayload = {
+        storeUuid: normalizedStoreUuid || storeUuid,
+        lat: currentLat,
+        lng: currentLng
+    };
+    if (isBatch) {
+        feePayload.batch_fare_check = true;
+    }
+    if (typeof scheduleMode !== 'undefined' && scheduleMode === 'SCHEDULE') {
+        const timeSelect = document.getElementById('scheduleTime');
+        if (timeSelect && timeSelect.value) {
+            try {
+                const sData = JSON.parse(timeSelect.value);
+                feePayload.diningMode = 'DELIVERY';
+                feePayload.time = {
+                    scheduled: true,
+                    date: sData.date,
+                    startTime: sData.startTime,
+                    startTimeMs: (typeof getSelectedScheduleTimestamp === 'function') ? getSelectedScheduleTimestamp() : 0,
+                    endTime: sData.endTime,
+                    deliveryType: 'ASAP'
+                };
+            } catch (e) {}
+        }
+    }
+    return feePayload;
+}
+
+function extractFareTextFromStorePayload(storeObj) {
+    if (!storeObj) return '';
+    if (storeObj.fareInfo && typeof storeObj.fareInfo.serviceFee === 'number') {
+        return `${storeObj.fareInfo.serviceFee}TWD Delivery Fee`;
+    }
+    try {
+        const modOpts = storeObj.modalityInfo && storeObj.modalityInfo.modalityOptions;
+        if (Array.isArray(modOpts)) {
+            const delOpt = modOpts.find(o => o.diningMode === 'DELIVERY') || modOpts[0];
+            const richElements = delOpt && delOpt.priceTitleRichText && delOpt.priceTitleRichText.richTextElements;
+            if (Array.isArray(richElements)) {
+                for (const el of richElements) {
+                    const decs = el.text && el.text.predefinedDecorations;
+                    if (Array.isArray(decs) && decs.includes('STRIKE_THROUGH') && el.text && el.text.text && el.text.text.text) {
+                        return el.text.text.text.trim();
+                    }
+                }
+                const parts = richElements
+                    .filter(el => el.type === 'text' && el.text && el.text.text && el.text.text.text)
+                    .map(el => el.text.text.text.trim())
+                    .filter(Boolean);
+                if (parts.length > 0) return parts.join(' ');
+            }
+        }
+    } catch (e) {}
+    if (storeObj.fareBadge && storeObj.fareBadge.text) return storeObj.fareBadge.text;
+    if (storeObj.fareBadge && storeObj.fareBadge.accessibilityText) return storeObj.fareBadge.accessibilityText;
+    return '';
+}
+
+function parseStoreDeliveryFeeInfo(storeObj, options = {}) {
+    const isGrocery = Boolean(options && options.isGrocery);
+    let fee = null;
+    if (!isGrocery && storeObj && storeObj.fareInfo && typeof storeObj.fareInfo.serviceFee === 'number') {
+        fee = storeObj.fareInfo.serviceFee;
+    } else if (storeObj) {
+        const fareText = extractFareTextFromStorePayload(storeObj);
+        if (fareText) {
+            const lower = fareText.toLowerCase();
+            if (lower.includes('no fee') || fareText.includes('免外送費') || fareText.includes('免運')) {
+                fee = 0;
+            } else {
+                const match = fareText.match(/(\d+)/);
+                if (match) fee = parseInt(match[1], 10);
+            }
+        }
+    }
+    const calcThreshold = (typeof window.FREE_DELIVERY_CALC_THRESHOLD === 'number') ? window.FREE_DELIVERY_CALC_THRESHOLD : 40;
+    const displayFee = fee !== null ? (fee > calcThreshold ? (fee - calcThreshold) : 0) : null;
+    const isFree = displayFee !== null ? (displayFee <= 0) : false;
+    return { fee, displayFee, isFree };
+}
+
+function saveFareVerifyCache(storeUuid, feeResult) {
+    if (!storeUuid || !feeResult || feeResult.fee === null) return;
+    const key = getFareVerifyCacheKey(storeUuid);
+    window._fareVerifyCache[key] = {
+        fee: feeResult.fee,
+        displayFee: feeResult.displayFee,
+        isFree: feeResult.isFree,
+        ts: Date.now()
+    };
+}
+
+function getCachedFareVerifyResult(storeUuid) {
+    if (!storeUuid) return null;
+    const key = getFareVerifyCacheKey(storeUuid);
+    const cached = window._fareVerifyCache[key];
+    if (!cached) return null;
+    if ((Date.now() - cached.ts) >= 180000) {
+        delete window._fareVerifyCache[key];
+        return null;
+    }
+    return cached;
+}
+
+function renderFreeZoneUI() {
+    const st = window._freeZoneState;
+    if (!st || !st.active) return;
+
+    const statusEl = document.getElementById('status');
+    const footerEl = document.getElementById('freeZoneFooter');
+    const resultsEl = document.getElementById('results');
+    const checked = st.cursor;
+    const total = st.eligibleTotal;
+    const found = st.verifiedFreeStores.length;
+    const remaining = Math.max(0, total - checked);
+
+    if (statusEl) {
+        statusEl.className = 'status success';
+        let titleHtml = '';
+        let actionBtns = '';
+        const restoreBtn = `<button type="button" onclick="restoreFullListFromFreeZone()" style="background:#f3f4f6; color:#374151; border:1px solid #d1d5db; padding:5px 12px; border-radius:999px; font-weight:700; cursor:pointer; font-size:13px; white-space:nowrap;">全部餐廳</button>`;
+
+        if (st.running) {
+            const pct = total > 0 ? Math.min(100, Math.round((checked / total) * 100)) : 0;
+            const checkingLabel = st.currentStoreName
+                ? `正在確認：${escapeHTML(st.currentStoreName)}`
+                : '排程驗證運費中...';
+            titleHtml = `
+              <div style="font-weight:700; color:#065f46; display:flex; align-items:center; gap:6px;">
+                <span class="spinner" style="width:14px; height:14px; border-width:2px; border-top-color:#059669; display:inline-block; margin:0; flex-shrink:0;"></span>
+                <span>免運費專區篩選中 (${checked}/${total}) · 已找到 ${found} 家</span>
+              </div>
+              <div style="font-size:12px; color:#6b7280; margin-top:4px;">${checkingLabel}（依瀏覽節奏逐筆確認）</div>
+              <div style="width:100%; max-width:260px; height:4px; background:#e5e7eb; border-radius:999px; overflow:hidden; margin-top:6px;">
+                <div style="width:${pct}%; height:100%; background:#059669; transition:width 0.25s;"></div>
+              </div>
+            `;
+            actionBtns = `
+              <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
+                <button type="button" onclick="pauseFreeDeliveryZoneFilter('user')" style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:5px 12px; border-radius:999px; font-weight:700; cursor:pointer; font-size:13px; white-space:nowrap;">暫停</button>
+                ${restoreBtn}
+              </div>
+            `;
+        } else if (remaining > 0) {
+            const reasonHint = st.pausedReason === 'error'
+                ? '伺服器稍忙，已自動暫停驗證，請稍候點擊繼續'
+                : (st.pausedReason === 'batch'
+                    ? `往下滑動或點擊下方按鈕可繼續驗證剩餘 ${remaining} 家`
+                    : `尚餘 ${remaining} 家未驗證`);
+            titleHtml = `
+              <div style="font-weight:700; color:#065f46;">免運費專區：目前已找到 ${found} 家免加成費 (${checked}/${total})</div>
+              <div style="font-size:12px; color:#6b7280; margin-top:3px;">${reasonHint}</div>
+            `;
+            actionBtns = `
+              <div style="display:flex; gap:6px; align-items:center; flex-shrink:0;">
+                <button type="button" onclick="resumeFreeDeliveryZoneFilter()" style="background:#059669; color:#fff; border:none; padding:5px 12px; border-radius:999px; font-weight:700; cursor:pointer; font-size:13px; white-space:nowrap;">繼續驗證</button>
+                ${restoreBtn}
+              </div>
+            `;
+        } else {
+            titleHtml = `
+              <div style="font-weight:700; color:#065f46;">免運費專區：共 ${found} 家免加成費餐廳（已驗證 ${total} 家）</div>
+            `;
+            actionBtns = `<div style="flex-shrink:0;">${restoreBtn}</div>`;
+        }
+
+        statusEl.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; width:100%; gap:10px; flex-wrap:wrap; padding:0 12px; box-sizing:border-box;">
+            <div style="text-align:left; flex:1; min-width:200px;">${titleHtml}</div>
+            ${actionBtns}
+          </div>
+        `;
+    }
+
+    if (resultsEl && found === 0 && !st.running && remaining === 0) {
+        resultsEl.innerHTML = `
+          <div style="padding:40px 20px; text-align:center; color:#6b7280; background:#fff; border-radius:16px; border:1px solid #f0f0f0;">
+            <div style="font-size:16px; font-weight:700; color:#374151; margin-bottom:6px;">目前清單沒有符合免加成費的餐廳</div>
+            <div style="font-size:13px; color:#9ca3af; margin-bottom:14px;">已為您驗證 ${total} 家可接單餐廳</div>
+            <button type="button" onclick="restoreFullListFromFreeZone()" style="background:#f43f5e; color:#fff; border:none; padding:8px 18px; border-radius:999px; font-weight:700; cursor:pointer; font-size:14px;">回到全部餐廳</button>
+          </div>
+        `;
+    }
+
+    if (footerEl) {
+        if (!st.running && remaining > 0) {
+            footerEl.style.display = 'block';
+            footerEl.innerHTML = `
+              <button type="button" onclick="resumeFreeDeliveryZoneFilter()" style="background:#ecfdf5; color:#047857; border:1.5px solid #10b981; padding:10px 20px; border-radius:999px; font-weight:700; cursor:pointer; font-size:14px; box-shadow:0 2px 8px rgba(16,185,129,0.15);">
+                繼續驗證更多餐廳（剩餘 ${remaining} 家）
+              </button>
+            `;
+        } else if (st.running && found === 0) {
+            footerEl.style.display = 'block';
+            footerEl.innerHTML = `<div style="font-size:13px; color:#6b7280; padding:12px 0;">正在依序查詢店家運費，符合免加成費的餐廳會即時顯示在上方...</div>`;
+        } else {
+            footerEl.style.display = 'none';
+            footerEl.innerHTML = '';
+        }
+    }
+}
+
+function attachFreeZoneScrollWatcher() {
+    if (window._freeZoneScrollAttached) return;
+    window._freeZoneScrollAttached = true;
+    let scrollTick = false;
+    window.addEventListener('scroll', () => {
+        if (scrollTick) return;
+        scrollTick = true;
+        requestAnimationFrame(() => {
+            scrollTick = false;
+            const st = window._freeZoneState;
+            if (!st || !st.active || st.running || st.pausedReason !== 'batch') return;
+            if (typeof currentView !== 'undefined' && currentView !== 'list') return;
+            if (st.cursor >= st.eligibleTotal) return;
+            const docH = document.documentElement ? document.documentElement.scrollHeight : document.body.scrollHeight;
+            if ((window.scrollY + window.innerHeight) >= (docH - 420)) {
+                resumeFreeDeliveryZoneFilter();
+            }
+        });
+    }, { passive: true });
+
+    document.addEventListener('visibilitychange', () => {
+        const st = window._freeZoneState;
+        if (!st || !st.active) return;
+        if (document.hidden) {
+            if (st.running) pauseFreeDeliveryZoneFilter('hidden');
+        } else if (!st.running && st.pausedReason === 'hidden' && typeof currentView !== 'undefined' && currentView === 'list') {
+            resumeFreeDeliveryZoneFilter();
+        }
+    });
+}
+
+function stopFreeDeliveryZoneFilter() {
+    const st = window._freeZoneState;
+    if (!st) return;
+    st.runId += 1;
+    st.active = false;
+    st.running = false;
+    st.pausedReason = '';
+    st.currentStoreName = '';
+    if (st.timerId) {
+        clearTimeout(st.timerId);
+        st.timerId = null;
+    }
+    if (st.abortController) {
+        try { st.abortController.abort(); } catch (e) {}
+        st.abortController = null;
+    }
+    const footerEl = document.getElementById('freeZoneFooter');
+    if (footerEl) {
+        footerEl.style.display = 'none';
+        footerEl.innerHTML = '';
+    }
+}
+
+function pauseFreeDeliveryZoneFilter(reason = 'user') {
+    const st = window._freeZoneState;
+    if (!st || !st.active) return;
+    st.runId += 1;
+    st.running = false;
+    st.pausedReason = reason;
+    st.currentStoreName = '';
+    if (st.timerId) {
+        clearTimeout(st.timerId);
+        st.timerId = null;
+    }
+    if (st.abortController) {
+        try { st.abortController.abort(); } catch (e) {}
+        st.abortController = null;
+    }
+    renderFreeZoneUI();
+}
+
+function restoreFullListFromFreeZone() {
+    const st = window._freeZoneState;
+    const originStores = (st && Array.isArray(st.originStores)) ? st.originStores.slice() : [];
+    const originQ = st ? st.q : '';
+    const originVert = st ? st.vertical : 'RESTAURANTS';
+    stopFreeDeliveryZoneFilter();
+    const resultsEl = document.getElementById('results');
+    if (resultsEl && originStores.length > 0) {
+        resultsEl.innerHTML = generateStoreListHTML(originStores, originQ, originVert);
+        window.scrollTo(0, 0);
+    }
+}
+
+function resumeFreeDeliveryZoneFilter() {
+    const st = window._freeZoneState;
+    if (!st || !st.active || st.running) return;
+    if (st.cursor >= st.eligibleTotal) {
+        st.pausedReason = '';
+        renderFreeZoneUI();
+        return;
+    }
+    st.runId += 1;
+    st.running = true;
+    st.pausedReason = '';
+    st.waveNetworkCount = 0;
+    st.waveFoundCount = 0;
+    st.consecutiveErrors = 0;
+    const runId = st.runId;
+    renderFreeZoneUI();
+    _stepFreeDeliveryQueue(runId);
+}
+
+function startFreeDeliveryZoneFilter() {
+    if (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') return;
+    const ctx = window._lastRenderedListCtx;
+    const sourceStores = (ctx && Array.isArray(ctx.stores) && ctx.stores.length > 0)
+        ? ctx.stores
+        : ((window._activeSearchSession && Array.isArray(window._activeSearchSession.deliveryStores) && window._activeSearchSession.deliveryStores.length > 0)
+            ? window._activeSearchSession.deliveryStores
+            : (Array.isArray(window.suggestionStores) ? window.suggestionStores : []));
+
+    if (!sourceStores || sourceStores.length === 0) return;
+
+    stopFreeDeliveryZoneFilter();
+    attachFreeZoneScrollWatcher();
+
+    const unSchedulableStores = JSON.parse(localStorage.getItem('unSchedulableStores') || '[]');
+    const resolvedVert = (ctx && ctx.vertical) ? ctx.vertical : (typeof currentVertical !== 'undefined' ? currentVertical : 'RESTAURANTS');
+    const resolvedQ = (ctx && typeof ctx.q === 'string') ? ctx.q : (window.lastListSearchKeyword || '');
+    const isSchedMode = (typeof scheduleMode !== 'undefined' && scheduleMode === 'SCHEDULE');
+
+    const openCandidates = [];
+    const secondaryCandidates = [];
+    for (const s of sourceStores) {
+        const cardState = parseStoreListCardState(s, unSchedulableStores, resolvedVert);
+        if (!cardState.uuid || cardState.isBad) continue;
+        if (typeof isStoreBlacklisted === 'function' && isStoreBlacklisted(cardState.name)) continue;
+        if (cardState.isClosed) {
+            const openSoon = typeof isOpeningWithin30Minutes === 'function' && isOpeningWithin30Minutes(cardState.metaText);
+            if (!isSchedMode && !openSoon) continue;
+            secondaryCandidates.push(s);
+        } else {
+            openCandidates.push(s);
+        }
+    }
+    const candidates = [...openCandidates, ...secondaryCandidates];
+
+    const st = window._freeZoneState;
+    st.active = true;
+    st.running = true;
+    st.pausedReason = '';
+    st.runId += 1;
+    st.q = resolvedQ;
+    st.vertical = resolvedVert;
+    st.originStores = sourceStores.slice();
+    st.candidates = candidates;
+    st.cursor = 0;
+    st.eligibleTotal = candidates.length;
+    st.skippedLocal = Math.max(0, sourceStores.length - candidates.length);
+    st.verifiedFreeStores = [];
+    st.waveNetworkCount = 0;
+    st.waveFoundCount = 0;
+    st.consecutiveErrors = 0;
+    st.currentStoreName = '';
+
+    const resultsEl = document.getElementById('results');
+    if (resultsEl) resultsEl.innerHTML = '';
+    window._savedListScrollY = 0;
+    window.scrollTo(0, 0);
+
+    if (candidates.length === 0) {
+        st.running = false;
+        renderFreeZoneUI();
+        return;
+    }
+
+    const runId = st.runId;
+    renderFreeZoneUI();
+    _stepFreeDeliveryQueue(runId);
+}
+
+async function _stepFreeDeliveryQueue(runId) {
+    const st = window._freeZoneState;
+    if (!st || !st.active || !st.running || st.runId !== runId) return;
+    if (typeof currentView !== 'undefined' && currentView !== 'list') {
+        pauseFreeDeliveryZoneFilter('navigate');
+        return;
+    }
+    if (document.hidden) {
+        pauseFreeDeliveryZoneFilter('hidden');
+        return;
+    }
+    if (st.cursor >= st.eligibleTotal) {
+        st.running = false;
+        st.pausedReason = '';
+        st.currentStoreName = '';
+        renderFreeZoneUI();
+        return;
+    }
+
+    const store = st.candidates[st.cursor];
+    const resolvedVert = st.vertical || 'RESTAURANTS';
+    const unSchedulableStores = JSON.parse(localStorage.getItem('unSchedulableStores') || '[]');
+    const cardState = parseStoreListCardState(store, unSchedulableStores, resolvedVert);
+    const uuid = cardState.uuid || store.storeUuid || store.uuid || '';
+    st.currentStoreName = cardState.name || '';
+    renderFreeZoneUI();
+
+    let feeResult = getCachedFareVerifyResult(uuid);
+    let hitNetwork = false;
+    let hadError = false;
+
+    if (!feeResult) {
+        hitNetwork = true;
+        st.waveNetworkCount += 1;
+        st.abortController = new AbortController();
+        try {
+            const apiBase = (typeof API_BASE_URL !== 'undefined' && API_BASE_URL) ? API_BASE_URL : '';
+            const payload = buildStoreFareCheckPayload(uuid, true);
+            const res = await fetch(`${apiBase}/api/store`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+                signal: st.abortController.signal
+            });
+            if (st.runId !== runId || !st.active || !st.running) return;
+            if (!res.ok) {
+                hadError = true;
+            } else {
+                const json = await res.json();
+                if (!json || json.status === 'failure' || !json.data) {
+                    hadError = true;
+                } else {
+                    const fd = json.data || json;
+                    const blacklisted = (typeof isStoreBlacklisted === 'function' && fd.title && isStoreBlacklisted(fd.title));
+                    if (blacklisted) {
+                        feeResult = { fee: 9999, displayFee: 9999, isFree: false };
+                    } else {
+                        const isGroc = Boolean((fd && fd.isGr === true) || (cardState.name && (cardState.name.includes('優市') || cardState.name.includes('全聯') || cardState.name.includes('家樂福') || cardState.name.includes('大潤發') || cardState.name.includes('愛買') || cardState.name.includes('美廉社'))));
+                        feeResult = parseStoreDeliveryFeeInfo(fd, { isGrocery: isGroc });
+                        saveFareVerifyCache(uuid, feeResult);
+                    }
+                    st.consecutiveErrors = 0;
+                }
+            }
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            if (st.runId !== runId || !st.active || !st.running) return;
+            hadError = true;
+        } finally {
+            st.abortController = null;
+        }
+    }
+
+    if (st.runId !== runId || !st.active || !st.running) return;
+
+    if (hadError) {
+        st.consecutiveErrors += 1;
+        if (st.consecutiveErrors >= 3) {
+            pauseFreeDeliveryZoneFilter('error');
+            return;
+        }
+    } else if (feeResult && feeResult.isFree) {
+        st.verifiedFreeStores.push(store);
+        st.waveFoundCount += 1;
+        const resultsEl = document.getElementById('results');
+        if (resultsEl) {
+            resultsEl.insertAdjacentHTML('beforeend', renderStoreCardHTML(store, cardState, { verifiedFree: true }));
+        }
+    }
+
+    st.cursor += 1;
+    st.currentStoreName = '';
+
+    if (st.cursor >= st.eligibleTotal) {
+        st.running = false;
+        st.pausedReason = '';
+        renderFreeZoneUI();
+        return;
+    }
+
+    // 正常使用者瀏覽節奏分批：找夠首批 5 家且已送出 15 次查詢，或單波達 30 次上限時先暫停等待往下滑或手動繼續
+    const remaining = st.eligibleTotal - st.cursor;
+    if ((st.waveNetworkCount >= 15 && st.waveFoundCount >= 5 && remaining > 3) || st.waveNetworkCount >= 30) {
+        st.running = false;
+        st.pausedReason = 'batch';
+        renderFreeZoneUI();
+        return;
+    }
+
+    renderFreeZoneUI();
+
+    if (!hitNetwork) {
+        st.timerId = setTimeout(() => {
+            st.timerId = null;
+            _stepFreeDeliveryQueue(runId);
+        }, 0);
+        return;
+    }
+
+    const baseDelay = 1800 + Math.floor(Math.random() * 900);
+    const delayMs = hadError ? (baseDelay + 3500) : baseDelay;
+    st.timerId = setTimeout(() => {
+        st.timerId = null;
+        _stepFreeDeliveryQueue(runId);
+    }, delayMs);
+}
+
+
 
 
 // [全聯判定] 排除「大全聯」等不同實體，僅辨識真正的全聯福利中心/門市
@@ -4893,6 +5455,8 @@ async function searchStores() {
 
     // 切換到 ListView
 
+    if (typeof stopFreeDeliveryZoneFilter === 'function') stopFreeDeliveryZoneFilter();
+
     window._savedListScrollY = 0;
 
     currentView = 'list';
@@ -5109,6 +5673,7 @@ async function searchStoresPickup(q) {
         if (!ok) return;
     }
     
+    if (typeof stopFreeDeliveryZoneFilter === 'function') stopFreeDeliveryZoneFilter();
     document.getElementById('homeView').style.display = 'none';
     document.getElementById('storeView').style.display = 'none';
     document.getElementById('listView').style.display = 'block';
@@ -10459,6 +11024,7 @@ const note = document.getElementById('modalNote').value.trim();
   }
 
   function goHome() {
+    if (typeof stopFreeDeliveryZoneFilter === 'function') stopFreeDeliveryZoneFilter();
     window._savedListScrollY = 0;
     window._openStoreSeq = (window._openStoreSeq || 0) + 1;
     window._openStoreInFlight = false;
@@ -10655,6 +11221,9 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
     }
 
     if (typeof saveListScrollPosition === 'function') saveListScrollPosition();
+    if (window._freeZoneState && window._freeZoneState.running && typeof pauseFreeDeliveryZoneFilter === 'function') {
+        pauseFreeDeliveryZoneFilter('navigate');
+    }
     window._openStoreInFlight = true;
     const callSeq = (window._openStoreSeq = (window._openStoreSeq || 0) + 1);
     if (typeof setOpenStoreShield === 'function') setOpenStoreShield(true);
@@ -11525,38 +12094,6 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
 
       const etaHtml = etaText ? `<div style="text-align: center; color: #555; font-size: 14px; margin-top: 5px; margin-bottom: 5px; font-weight: bold;">⏱️ 預計抵達時間 ${escapeHTML(etaText)}</div>` : '';
 
-      function getStoreFareText(storeObj) {
-          if (!storeObj) return '';
-          // 1. 優先以官方原始基準外送費 fareInfo.serviceFee 為準（非生鮮雜貨時），不受各帳號促銷減免干擾
-          if (!window.isGroceryStore && storeObj.fareInfo && typeof storeObj.fareInfo.serviceFee === 'number') {
-              return `${storeObj.fareInfo.serviceFee}TWD Delivery Fee`;
-          }
-          // 2. 備援：若有 modalityInfo，優先尋找 STRIKE_THROUGH 劃線原價
-          try {
-              const modOpts = storeObj.modalityInfo && storeObj.modalityInfo.modalityOptions;
-              if (Array.isArray(modOpts)) {
-                  const delOpt = modOpts.find(o => o.diningMode === 'DELIVERY') || modOpts[0];
-                  const richElements = delOpt && delOpt.priceTitleRichText && delOpt.priceTitleRichText.richTextElements;
-                  if (Array.isArray(richElements)) {
-                      for (const el of richElements) {
-                          const decs = el.text && el.text.predefinedDecorations;
-                          if (Array.isArray(decs) && decs.includes('STRIKE_THROUGH') && el.text && el.text.text && el.text.text.text) {
-                              return el.text.text.text.trim();
-                          }
-                      }
-                      const parts = richElements
-                          .filter(el => el.type === 'text' && el.text && el.text.text && el.text.text.text)
-                          .map(el => el.text.text.text.trim())
-                          .filter(Boolean);
-                      if (parts.length > 0) return parts.join(' ');
-                  }
-              }
-          } catch(e) {}
-          // 3. 最後備援：fareBadge.text
-          if (storeObj.fareBadge && storeObj.fareBadge.text) return storeObj.fareBadge.text;
-          return '';
-      }
-
       let fareHtml = '<div id="storeFareArea" style="text-align: center; color: #999; font-size: 13px; margin-bottom: 10px;">運費查詢中...</div>';
 
       const isFreeDeliveryStore = (typeof isPickupFreeDeliveryEnabled === 'function' && isPickupFreeDeliveryEnabled()) && !window.isGroceryStore && !isPickupExcluded && (
@@ -11932,29 +12469,9 @@ if (window.isGroceryStore && d.hours && Array.isArray(d.hours)) {
       // === Background fetch v1 for delivery fee ===
       (async () => {
           try {
-              const normalizedStoreUuid = decodeStoreUuid(uuid);
-              const feePayload = {
-                  storeUuid: normalizedStoreUuid || uuid,
-                  lat: currentLat,
-                  lng: currentLng
-              };
-              if (typeof scheduleMode !== 'undefined' && scheduleMode === 'SCHEDULE') {
-                  const timeSelect = document.getElementById('scheduleTime');
-                  if (timeSelect && timeSelect.value) {
-                      try {
-                          const sData = JSON.parse(timeSelect.value);
-                          feePayload.diningMode = 'DELIVERY';
-                          feePayload.time = {
-                              scheduled: true,
-                              date: sData.date,
-                              startTime: sData.startTime,
-                              startTimeMs: getSelectedScheduleTimestamp(),
-                              endTime: sData.endTime,
-                              deliveryType: 'ASAP'
-                          };
-                      } catch(e) {}
-                  }
-              }
+              const feePayload = (typeof buildStoreFareCheckPayload === 'function')
+                  ? buildStoreFareCheckPayload(uuid, false)
+                  : { storeUuid: decodeStoreUuid(uuid) || uuid, lat: currentLat, lng: currentLng };
               const feeRes = await fetch(`${API_BASE_URL}/api/store`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
@@ -11965,19 +12482,12 @@ if (window.isGroceryStore && d.hours && Array.isArray(d.hours)) {
                   const fd = feeJson.data || feeJson;
                   const fareArea = document.getElementById('storeFareArea');
                   
-                  let fee = null;
-                  if (fd.fareInfo && typeof fd.fareInfo.serviceFee === 'number') {
-                      fee = fd.fareInfo.serviceFee;
-                  } else {
-                      const storeFareText = getStoreFareText(fd);
-                      if (storeFareText) {
-                          if (storeFareText.toLowerCase().includes('no fee')) {
-                              fee = 0;
-                          } else {
-                              const match = storeFareText.match(/(\d+)/);
-                              if (match) fee = parseInt(match[1], 10);
-                          }
-                      }
+                  const parsedFare = (typeof parseStoreDeliveryFeeInfo === 'function')
+                      ? parseStoreDeliveryFeeInfo(fd, { isGrocery: Boolean(window.isGroceryStore) })
+                      : { fee: null };
+                  let fee = parsedFare.fee;
+                  if (!window.isGroceryStore && typeof saveFareVerifyCache === 'function' && parsedFare.fee !== null) {
+                      saveFareVerifyCache(uuid, parsedFare);
                   }
 
                   const isExcludedFareStore = isPickupExcluded || (typeof isStorePickupExcluded === 'function' && fd && isStorePickupExcluded(fd.title));
