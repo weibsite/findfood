@@ -219,12 +219,12 @@
     </div>
 
     <!-- 生鮮雜貨 -->
-    <div class="card" style="background-color: #f8f9fa; border: 1px solid #e9ecef; filter: grayscale(1); opacity: 0.65;">
-        <div class="card-header" style="border-bottom-color: #dee2e6;">
-            <h2 class="card-title" style="color: #666;">🛒 生鮮雜貨</h2>
-            <div style="background-color: #6c757d; color: #ffffff; font-size: 13px; font-weight: bold; padding: 4px 10px; border-radius: 6px;">暫時無法提供</div>
+    <div id="grocery-offer-card" class="card">
+        <div id="grocery-card-header" class="card-header">
+            <h2 id="grocery-card-title" class="card-title">🛒 生鮮雜貨</h2>
+            <div id="grocery-status-badge" class="tag green">接單中</div>
         </div>
-        <div style="background-color: #e9ecef; color: #495057; font-size: 14px; font-weight: bold; padding: 8px 12px; border-radius: 6px; text-align: center; margin-bottom: 12px; border: 1px dashed #ced4da;">
+        <div id="grocery-disabled-banner" style="display: none; background-color: #e9ecef; color: #495057; font-size: 14px; font-weight: bold; padding: 8px 12px; border-radius: 6px; text-align: center; margin-bottom: 12px; border: 1px dashed #ced4da;">
             ⚠️ 生鮮雜貨暫時無法提供
         </div>
         
@@ -246,6 +246,9 @@
                         <div class="tag green">免代訂費</div>
                     </div>
                 </div>
+            </div>
+            <div style="margin-top: 8px; background: #f8f9fa; border: 1px solid #e5e7eb; border-radius: 6px; padding: 8px 10px; font-size: 12px; color: #555; line-height: 1.5;">
+                📊 <strong>參考同行：</strong>$449 - 330 + 代訂費 $220 + 服務費約 $30 = 實付約 $369（<strong style="color: #ef4444;">大概是 82 折</strong>）
             </div>
         </div>
 
@@ -356,6 +359,55 @@
                 });
             });
         });
+
+        async function syncGroceryOfferStatus() {
+            const card = document.getElementById('grocery-offer-card');
+            const header = document.getElementById('grocery-card-header');
+            const title = document.getElementById('grocery-card-title');
+            const badge = document.getElementById('grocery-status-badge');
+            const banner = document.getElementById('grocery-disabled-banner');
+            if (!card || !badge || !banner) return;
+
+            let data = null;
+            const urls = [`/api/grocery/status?t=${Date.now()}`, `https://9ysong.shop/api/grocery/status?t=${Date.now()}`];
+            for (const url of urls) {
+                try {
+                    const res = await fetch(url, { cache: 'no-store' });
+                    if (res.ok) {
+                        data = await res.json();
+                        break;
+                    }
+                } catch (e) {}
+            }
+            if (!data) return;
+
+            const isAvailable = Boolean(data.ch2_accepting_orders && (data.skip_coupon_check_enabled || data.enabled));
+            if (isAvailable) {
+                card.style.backgroundColor = '';
+                card.style.border = '';
+                card.style.filter = '';
+                card.style.opacity = '';
+                if (header) header.style.borderBottomColor = '';
+                if (title) title.style.color = '';
+                badge.className = 'tag green';
+                badge.style.cssText = '';
+                badge.textContent = '接單中';
+                banner.style.display = 'none';
+            } else {
+                card.style.backgroundColor = '#f8f9fa';
+                card.style.border = '1px solid #e9ecef';
+                card.style.filter = 'grayscale(1)';
+                card.style.opacity = '0.65';
+                if (header) header.style.borderBottomColor = '#dee2e6';
+                if (title) title.style.color = '#666';
+                badge.className = '';
+                badge.style.cssText = 'background-color: #6c757d; color: #ffffff; font-size: 13px; font-weight: bold; padding: 4px 10px; border-radius: 6px;';
+                badge.textContent = '暫時無法提供';
+                banner.textContent = data.message && !data.ch2_accepting_orders ? `⚠️ ${data.message}` : '⚠️ 生鮮雜貨暫時無法提供';
+                banner.style.display = 'block';
+            }
+        }
+        syncGroceryOfferStatus();
     </script>
 </body>
 </html>
