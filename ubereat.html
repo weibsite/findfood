@@ -14,7 +14,7 @@
 
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 
-<title>點餐系統 24.0</title>
+<title>點餐系統 24.1</title>
 
 <style>
   * { touch-action: manipulation; }
@@ -8947,7 +8947,7 @@ function openGroceryCheckoutSummary() {
 
           <div style="display:flex; justify-content:space-between;"><span>💰 滿額條件:</span><span>需訂購$800~$1200</span></div>
 
-          <div style="color:#f43f5e; font-weight:bold;">💸 直接打8折</div>
+          <div style="color:#f43f5e; font-weight:bold;">💸 直接打75折</div>
 
           <div>🛵 免外送費、免服務費</div>
 
@@ -8967,7 +8967,7 @@ function openGroceryCheckoutSummary() {
 
         <div style="color:#d32f2f; font-size:18px; font-weight:bold;">
 
-          800*0.8=640
+          800*0.75=600
 
         </div>
 
@@ -9611,7 +9611,7 @@ async function _sendOrderToLine(forceSubmit = false) {
 
 
 
-      isGrocerySub = Boolean(window.isGroceryStore || (currentStoreName && (currentStoreName.includes('優市') || currentStoreName.includes('全聯') || currentStoreName.includes('家樂福') || currentStoreName.includes('大潤發') || currentStoreName.includes('愛買') || currentStoreName.includes('美廉社'))));
+      isGrocerySub = Boolean(window.isGroceryStore || (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') || (currentStoreName && (currentStoreName.includes('優市') || currentStoreName.includes('全聯') || currentStoreName.includes('家樂福') || currentStoreName.includes('大潤發') || currentStoreName.includes('愛買') || currentStoreName.includes('美廉社'))));
       is150Sub = Boolean(currentStoreName && currentStoreName.includes('優市'));
       deliveryAddrSub = (typeof addr !== 'undefined' && addr) ? addr : (document.getElementById(prefix + 'AddrInput')?.value || document.getElementById('addrInput')?.value || '');
       isDSub = !isGrocerySub && (typeof isAddressEligibleForCouponD === 'function') && isAddressEligibleForCouponD(deliveryAddrSub);
@@ -10071,7 +10071,7 @@ costRes.bins.forEach((bin, bIdx) => {
       const gwStep2 = document.getElementById('gwStep2');
       if (gwStep2) gwStep2.innerHTML = '<span>⏳</span> 正在連線伺服器建立訂單...';
       deliveryAddrSub = (typeof addr !== 'undefined' && addr) ? addr : (document.getElementById(prefix + 'AddrInput')?.value || document.getElementById('addrInput')?.value || '');
-      isGrocerySub = Boolean(window.isGroceryStore || (currentStoreName && (currentStoreName.includes('優市') || currentStoreName.includes('全聯') || currentStoreName.includes('家樂福') || currentStoreName.includes('大潤發') || currentStoreName.includes('愛買') || currentStoreName.includes('美廉社'))));
+      isGrocerySub = Boolean(window.isGroceryStore || (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') || (currentStoreName && (currentStoreName.includes('優市') || currentStoreName.includes('全聯') || currentStoreName.includes('家樂福') || currentStoreName.includes('大潤發') || currentStoreName.includes('愛買') || currentStoreName.includes('美廉社'))));
       is150Sub = Boolean(currentStoreName && currentStoreName.includes('優市'));
       isDSub = !isGrocerySub && (typeof isAddressEligibleForCouponD === 'function') && isAddressEligibleForCouponD(deliveryAddrSub);
       canUsePlan300 = (!isGrocerySub && typeof isPlan300Eligible === 'function' && isPlan300Eligible());
@@ -10103,6 +10103,7 @@ costRes.bins.forEach((bin, bIdx) => {
               coupon_type: cTypeSub,
               plan_type: planTypeSub,
               is_grocery: isGrocerySub,
+              vertical: isGrocerySub ? 'SHOP' : 'RESTAURANTS',
               store_uuid: mainStoreUuid,
               food_notes: foodNotes,
               items: structuredItems,
@@ -11619,20 +11620,16 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
           return;
       }
 
+      const wasShopVertical = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP');
       const isGroceryName = checkStoreName && (checkStoreName.includes('優市') || checkStoreName.includes('全聯') || checkStoreName.includes('家樂福') || checkStoreName.includes('大潤發') || checkStoreName.includes('愛買') || checkStoreName.includes('美廉社'));
-      window.isGroceryStore = Boolean((d && d.isGr === true) || isGroceryName);
+      window.isGroceryStore = Boolean(wasShopVertical || (d && d.isGr === true) || isGroceryName);
       if (typeof currentVertical !== 'undefined') {
           currentVertical = window.isGroceryStore ? 'SHOP' : 'RESTAURANTS';
       }
       window._groceryDisabled = false;
-      const is150StoreName = currentStoreName && currentStoreName.includes('優市');
       if (window.isGroceryStore) {
-          if (is150StoreName) {
-              if (!currentStoreName.includes('免外送費、免服務費')) {
-                  currentStoreName += ' (免外送費、免服務費)';
-              }
-          } else if (!currentStoreName.includes('不需外送費、服務費') && !currentStoreName.includes('不需外送費、需要服務費')) {
-              currentStoreName += ' (不需外送費、需要服務費)';
+          if (!currentStoreName.includes('免外送費、免服務費')) {
+              currentStoreName += ' (免外送費、免服務費)';
           }
 
           if (typeof checkGroceryStatus === 'function') {
