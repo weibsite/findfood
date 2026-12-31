@@ -3529,6 +3529,10 @@ window.addrDebounceTimer = null;
       return false;
   }
 
+  // 獨立低消設定（區分區域與未區分區域不共用，方便日後分別調整）
+  const MIN_ORDER_LIMIT_ELIGIBLE_REGION = 151; // 區分區域（Coupon D 區域）：需滿 150 元（最低消費 151 元）
+  const MIN_ORDER_LIMIT_OTHER_REGION = 151;    // 未區分區域（其他地區）：需滿 150 元（最低消費 151 元）
+
   function getMinOrderLimit(addressOverride) {
       if (typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) {
           return 0;
@@ -3553,9 +3557,9 @@ window.addrDebounceTimer = null;
           addrCheck = addrCheck.replace(/^📍\s*/, '').trim();
       }
       if (typeof isAddressEligibleForCouponD === 'function' && isAddressEligibleForCouponD(addrCheck)) {
-          return 99;
+          return MIN_ORDER_LIMIT_ELIGIBLE_REGION;
       }
-      return 129;
+      return MIN_ORDER_LIMIT_OTHER_REGION;
   }
   window.getMinOrderLimit = getMinOrderLimit;
 
@@ -9480,7 +9484,7 @@ async function _sendOrderToLine(forceSubmit = false) {
               isASAPCheckout = true; // 3小時內的預約單視同即時單標準
           }
       }
-      // 🌟 連續點擊圖片輸入密碼 5318 解鎖之使用者，不限制金額（0元）；限定 8 縣市滿 99，其餘地區滿 129
+      // 🌟 連續點擊圖片輸入密碼 5318 解鎖之使用者，不限制金額（0元）；區分區域與未區分區域各自獨立設定（目前皆需滿 150 元，即最低消費 151 元）
       let minAddrEl = document.getElementById(prefix + 'AddrInput');
       let minAddrVal = minAddrEl ? minAddrEl.value.trim() : (document.getElementById('addrInput') ? document.getElementById('addrInput').value.trim() : '');
       if (!minAddrVal && window.currentGroupBuyId && window.groupBuyData?.address) {
@@ -9488,7 +9492,7 @@ async function _sendOrderToLine(forceSubmit = false) {
       }
       let minOrderLimit = (typeof getMinOrderLimit === 'function')
           ? getMinOrderLimit(minAddrVal)
-          : ((typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? 0 : 129);
+          : ((typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? 0 : 151);
 
       if (minOrderLimit > 0 && foodTotal < minOrderLimit) {
         hideOrderWaitingOverlay(); hideGroceryWaitingOverlay();
@@ -13202,7 +13206,7 @@ function normalizeAddress(addr) {
       }
       let binLimit = (typeof getMinOrderLimit === 'function')
           ? getMinOrderLimit()
-          : ((typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? 0 : 129);
+          : ((typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? 0 : 151);
       
       let validSplit = true;
       for (let bin of bins) {
