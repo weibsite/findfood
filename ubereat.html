@@ -1074,6 +1074,8 @@ function getSelectedScheduleTimestamp() {
       }
   }
 
+  const BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN = true;
+
   function _getTaipeiDateStr(tsMs) {
       const ms = (typeof tsMs === 'number' && tsMs > 0) ? tsMs : Date.now();
       const tw = new Date(ms + 8 * 3600 * 1000);
@@ -1979,6 +1981,10 @@ let isAddressSet = false;
         const d = new Date(dStr);
         const dayNames = ['日', '一', '二', '三', '四', '五', '六'];
         const isToday = (d.toDateString() === today.toDateString());
+        const todayTaipeiStr = (typeof _getTaipeiDateStr === 'function') ? _getTaipeiDateStr(Date.now()) : '';
+        if (typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN && (isToday || (todayTaipeiStr && String(dStr).slice(0, 10) <= todayTaipeiStr))) {
+            return;
+        }
         
         // 若該日期已無任何符合限制條件的可用時段（如今日已過或休息中不足3小時），自動略過不顯示
         const availCount = getAvailableTimeRangesCount(dStr);
@@ -2963,8 +2969,13 @@ function updateTriggerText() {
 }
 
 function confirmTimePicker(mode, skipSearch = false, force = false) {
+    const isShopVert = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') || Boolean(window.isGroceryStore);
     if (mode === 'ASAP' && typeof isOrderBlockedOn20261231 === 'function' && isOrderBlockedOn20261231(Date.now())) {
         showModal('暫停服務通知', '2027/1/1開始服務謝謝您');
+        return;
+    }
+    if (mode === 'ASAP' && !isShopVert && typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN) {
+        showModal('暫停即時訂單', '目前關閉即時訂單，請預約明天或之後的時段喔！');
         return;
     }
     const srvConstraint = (typeof getServerScheduleConstraint === 'function') ? getServerScheduleConstraint() : { restricted: false, type: 'open', minDelayMs: 0, blockAsap: false };
@@ -3007,6 +3018,10 @@ function confirmTimePicker(mode, skipSearch = false, force = false) {
             const dateValCheck = (optPCheck && optPCheck.date) || (document.getElementById('modalDateSelect') ? document.getElementById('modalDateSelect').value : '');
             if (typeof isOrderBlockedOn20261231 === 'function' && isOrderBlockedOn20261231(String(dateValCheck))) {
                 showModal('暫停服務通知', '2027/1/1開始服務謝謝您');
+                return;
+            }
+            if (typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN && typeof _getTaipeiDateStr === 'function' && String(dateValCheck).slice(0, 10) <= _getTaipeiDateStr(Date.now())) {
+                showModal('暫停今日時段', '目前關閉今日時間選項，請預約明天或之後的時段喔！');
                 return;
             }
         } catch (e) {
@@ -3432,6 +3447,15 @@ async function ensureValidScheduleForServerStatus({ preferStoreWindows = false, 
 window.ensureValidScheduleForServerStatus = ensureValidScheduleForServerStatus;
 
 function initSchedulePicker() {
+    if (typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN) {
+        const asapBtn = document.getElementById('modalAsapBtn');
+        if (asapBtn) asapBtn.style.display = 'none';
+        const isShopVert = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') || Boolean(window.isGroceryStore);
+        if (!isShopVert && typeof scheduleMode !== 'undefined' && scheduleMode === 'ASAP') {
+            scheduleMode = 'SCHEDULE';
+            window.scheduleMode = 'SCHEDULE';
+        }
+    }
     updateTriggerText();
 }
 function setScheduleMode(mode) {
@@ -9270,6 +9294,22 @@ async function sendOrderToLine(forceSubmit = false) {
     hideGroceryWaitingOverlay();
     showModal('暫停服務通知', '2027/1/1開始服務謝謝您');
     return;
+  }
+  const _isShopCheckout = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') || Boolean(window.isGroceryStore);
+  if (!_isShopCheckout && typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN) {
+    const _modeNow = (typeof scheduleMode !== 'undefined') ? scheduleMode : (window.scheduleMode || 'ASAP');
+    let _schedDateNow = '';
+    const _schedElNow = document.getElementById('scheduleTime');
+    if (_schedElNow && _schedElNow.value) {
+      try { _schedDateNow = String(JSON.parse(_schedElNow.value).date || '').slice(0, 10); } catch (e) {}
+    }
+    const _todayTwNow = (typeof _getTaipeiDateStr === 'function') ? _getTaipeiDateStr(Date.now()) : '';
+    if (_modeNow === 'ASAP' || !_schedDateNow || (_todayTwNow && _schedDateNow <= _todayTwNow)) {
+      hideOrderWaitingOverlay();
+      hideGroceryWaitingOverlay();
+      showModal('暫停即時與今日訂單', '目前僅開放預約明天及之後的時段，請選擇明日或之後的預約時間！');
+      return;
+    }
   }
 
   if ((typeof currentVertical === 'undefined' || currentVertical !== 'SHOP') && !isClosedStatusBypassed() && window.lastServerStoreStatus && (window.lastServerStoreStatus.type === 'closed' || (window.lastServerStoreStatus.status && window.lastServerStoreStatus.status.toLowerCase() === 'closed'))) {
