@@ -3629,8 +3629,9 @@ window.addrDebounceTimer = null;
   const MIN_ORDER_LIMIT_ELIGIBLE_REGION = 151; // 區分區域（Coupon D 區域）：需滿 150 元（最低消費 151 元）
   const MIN_ORDER_LIMIT_OTHER_REGION = 151;    // 未區分區域（其他地區）：需滿 150 元（最低消費 151 元）
 
-  function getMinOrderLimit(addressOverride) {
-      if (typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) {
+  function getMinOrderLimit(addressOverride, options) {
+      const ignoreBypass = Boolean(options && options.ignoreBypass);
+      if (!ignoreBypass && typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) {
           return 0;
       }
       let addrCheck = (typeof addressOverride === 'string' && addressOverride.trim())
@@ -13324,8 +13325,8 @@ function normalizeAddress(addr) {
           }
       }
       let binLimit = (typeof getMinOrderLimit === 'function')
-          ? getMinOrderLimit()
-          : ((typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) ? 0 : 151);
+          ? getMinOrderLimit(undefined, { ignoreBypass: true })
+          : 151;
       
       let validSplit = true;
       for (let bin of bins) {
