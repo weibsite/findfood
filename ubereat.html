@@ -1866,7 +1866,7 @@ let isAddressSet = false;
   }
 
   function getServerScheduleConstraint() {
-    if (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') {
+    if (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP' && window._groceryCalcMode !== 'coupon_449_180') {
         return { restricted: false, type: 'open', minHours: 0, minDelayMs: 0, blockAsap: false };
     }
     if (typeof isClosedStatusBypassed === 'function' && isClosedStatusBypassed()) {
@@ -1982,7 +1982,8 @@ let isAddressSet = false;
         const dayNames = ['日', '一', '二', '三', '四', '五', '六'];
         const isToday = (d.toDateString() === today.toDateString());
         const todayTaipeiStr = (typeof _getTaipeiDateStr === 'function') ? _getTaipeiDateStr(Date.now()) : '';
-        if (typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN && (isToday || (todayTaipeiStr && String(dStr).slice(0, 10) <= todayTaipeiStr))) {
+        const isShopDatePick = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') || Boolean(window.isGroceryStore);
+        if (!isShopDatePick && typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN && (isToday || (todayTaipeiStr && String(dStr).slice(0, 10) <= todayTaipeiStr))) {
             return;
         }
         
@@ -2304,7 +2305,7 @@ function openTimePickerModal() {
     const asapBtn = document.getElementById('modalAsapBtn');
     const schedBtn = document.querySelector('#timePickerModal button[onclick*="SCHEDULE"]');
     const banner = document.getElementById('modalStatusRestrictionBanner');
-    const isShopOnlyAsap = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP');
+    const isShopOnlyAsap = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') && (window._groceryCalcMode !== 'coupon_449_180');
     if (schedBtn) {
         schedBtn.style.display = isShopOnlyAsap ? 'none' : 'block';
     }
@@ -2924,9 +2925,20 @@ function updateTriggerText() {
         trigger.innerText = '🚀 即時訂單';
         trigger.style.color = '#f43f5e';
         if (promoTag) {
-            promoTag.style.display = 'inline';
-            promoTag.innerText = '預約最高每單折10元';
-            promoTag.style.color = '#01B468';
+            const isShopUi = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') || Boolean(window.isGroceryStore);
+            if (isShopUi) {
+                if (window._groceryCalcMode === 'coupon_449_180') {
+                    promoTag.style.display = 'inline';
+                    promoTag.innerText = '可預約當日/3小時折25元';
+                    promoTag.style.color = '#01B468';
+                } else {
+                    promoTag.style.display = 'none';
+                }
+            } else {
+                promoTag.style.display = 'inline';
+                promoTag.innerText = '預約最高每單折10元';
+                promoTag.style.color = '#01B468';
+            }
         }
     } else {
         const disc = typeof getPreOrderDiscount === 'function' ? getPreOrderDiscount() : 0;
@@ -3000,7 +3012,7 @@ function confirmTimePicker(mode, skipSearch = false, force = false) {
         }
     }
     if (mode === 'SCHEDULE') {
-        if (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') {
+        if (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP' && window._groceryCalcMode !== 'coupon_449_180') {
             if (typeof showToast === 'function') showToast('⚠️ 生鮮雜貨目前僅接受即時直送訂單');
             return confirmTimePicker('ASAP', skipSearch, true);
         }
@@ -3020,7 +3032,7 @@ function confirmTimePicker(mode, skipSearch = false, force = false) {
                 showModal('暫停服務通知', '2027/1/1開始服務謝謝您');
                 return;
             }
-            if (typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN && typeof _getTaipeiDateStr === 'function' && String(dateValCheck).slice(0, 10) <= _getTaipeiDateStr(Date.now())) {
+            if (!isShopVert && typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN && typeof _getTaipeiDateStr === 'function' && String(dateValCheck).slice(0, 10) <= _getTaipeiDateStr(Date.now())) {
                 showModal('暫停今日時段', '目前關閉今日時間選項，請預約明天或之後的時段喔！');
                 return;
             }
@@ -3047,7 +3059,7 @@ function confirmTimePicker(mode, skipSearch = false, force = false) {
     const scheduleSelect = document.getElementById('scheduleTime');
     
     if (mode === 'SCHEDULE') {
-        if (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') {
+        if (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP' && window._groceryCalcMode !== 'coupon_449_180') {
             if (typeof showToast === 'function') showToast('⚠️ 生鮮雜貨目前僅接受即時直送訂單');
             return confirmTimePicker('ASAP', skipSearch, true);
         }
@@ -3446,11 +3458,145 @@ async function ensureValidScheduleForServerStatus({ preferStoreWindows = false, 
 }
 window.ensureValidScheduleForServerStatus = ensureValidScheduleForServerStatus;
 
+function _setScheduleTimeOption(value, text) {
+    const schedSelect = document.getElementById('scheduleTime');
+    if (!schedSelect) return;
+    schedSelect.innerHTML = '';
+    if (!value) {
+        schedSelect.value = '';
+        return;
+    }
+    const opt = document.createElement('option');
+    opt.value = value;
+    opt.text = text || '';
+    opt.selected = true;
+    schedSelect.appendChild(opt);
+}
+
+function _syncModalSelectsToScheduleValue(rawValue) {
+    if (!rawValue) return;
+    try {
+        const parsed = JSON.parse(rawValue);
+        const dateSelect = document.getElementById('modalDateSelect');
+        const timeSelect = document.getElementById('modalTimeSelect');
+        if (dateSelect && parsed.date) {
+            const dIdx = Array.from(dateSelect.options).findIndex(o => o.value === parsed.date);
+            if (dIdx !== -1 && dateSelect.selectedIndex !== dIdx) {
+                dateSelect.selectedIndex = dIdx;
+                if (typeof renderModalTimes === 'function') renderModalTimes();
+            }
+        }
+        if (timeSelect) {
+            for (let i = 0; i < timeSelect.options.length; i++) {
+                try {
+                    const p = JSON.parse(timeSelect.options[i].value);
+                    if (p.startTime === parsed.startTime && p.endTime === parsed.endTime) {
+                        timeSelect.selectedIndex = i;
+                        if (timeSelect.options[i]) timeSelect.options[i].selected = true;
+                        break;
+                    }
+                } catch (e) {}
+            }
+        }
+    } catch (e) {}
+}
+
+function _snapshotRestaurantSchedule() {
+    const schedSelect = document.getElementById('scheduleTime');
+    const modeNow = (typeof scheduleMode !== 'undefined') ? scheduleMode : (window.scheduleMode || 'SCHEDULE');
+    const selOpt = (schedSelect && schedSelect.options && schedSelect.options.length > 0)
+        ? schedSelect.options[schedSelect.selectedIndex >= 0 ? schedSelect.selectedIndex : 0]
+        : null;
+    window._savedRestaurantSchedule = {
+        mode: modeNow,
+        value: (schedSelect && schedSelect.value) ? String(schedSelect.value) : (selOpt && selOpt.value ? String(selOpt.value) : ''),
+        text: (selOpt && selOpt.text) ? String(selOpt.text) : ''
+    };
+}
+
+function _isSavedRestaurantScheduleValid(saved, constraint) {
+    if (!saved || !saved.mode) return false;
+    const blockToday = (typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN);
+    if (saved.mode === 'ASAP') {
+        return !blockToday && !(constraint && constraint.blockAsap);
+    }
+    if (saved.mode !== 'SCHEDULE' || !saved.value) return false;
+    try {
+        const parsed = JSON.parse(saved.value);
+        const dateStr = parsed && parsed.date ? String(parsed.date).trim().slice(0, 10) : '';
+        if (!dateStr) return false;
+        if (typeof isOrderBlockedOn20261231 === 'function' && isOrderBlockedOn20261231(dateStr)) return false;
+        const todayTw = (typeof _getTaipeiDateStr === 'function') ? _getTaipeiDateStr(Date.now()) : '';
+        if (blockToday && todayTw && dateStr <= todayTw) return false;
+        const slotMs = new Date(dateStr + 'T00:00:00+08:00').getTime() + ((Number(parsed.startTime) || 0) * 60 * 1000);
+        const nowMs = Date.now();
+        if (!isFinite(slotMs) || slotMs <= nowMs) return false;
+        const minDelayMs = (constraint && constraint.minDelayMs) ? constraint.minDelayMs : 0;
+        if (minDelayMs > 0 && (slotMs - nowMs) < minDelayMs) return false;
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+/** Synchronize scheduleMode, #modalAsapBtn, #modalDateSelect, and trigger text when switching tabs. */
+function syncScheduleOnVerticalSwitch(prevVertical, nextVertical) {
+    const asapBtn = document.getElementById('modalAsapBtn');
+    const blockToday = (typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN);
+
+    if (nextVertical === 'SHOP') {
+        if (prevVertical === 'RESTAURANTS') {
+            _snapshotRestaurantSchedule();
+        }
+        const constraint = (typeof getServerScheduleConstraint === 'function')
+            ? getServerScheduleConstraint()
+            : { blockAsap: false, minDelayMs: 0 };
+        const isShopOnlyAsap = (window._groceryCalcMode !== 'coupon_449_180');
+        if (asapBtn) {
+            asapBtn.style.display = (!isShopOnlyAsap && constraint.blockAsap) ? 'none' : 'block';
+        }
+        _setScheduleTimeOption('', '');
+        const nextMode = constraint.blockAsap ? 'SCHEDULE' : 'ASAP';
+        if (typeof scheduleMode !== 'undefined') scheduleMode = nextMode;
+        window.scheduleMode = nextMode;
+        if (typeof renderDates === 'function') renderDates();
+        if (typeof updateTriggerText === 'function') updateTriggerText();
+        return;
+    }
+
+    window.isGroceryStore = false;
+    window.isPxmartAsapMode = false;
+    const constraint = (typeof getServerScheduleConstraint === 'function')
+        ? getServerScheduleConstraint()
+        : { blockAsap: false, minDelayMs: 0 };
+    if (asapBtn) {
+        asapBtn.style.display = (blockToday || constraint.blockAsap) ? 'none' : 'block';
+    }
+    const saved = window._savedRestaurantSchedule;
+    if (_isSavedRestaurantScheduleValid(saved, constraint)) {
+        if (typeof scheduleMode !== 'undefined') scheduleMode = saved.mode;
+        window.scheduleMode = saved.mode;
+        _setScheduleTimeOption(saved.mode === 'SCHEDULE' ? saved.value : '', saved.text);
+        if (typeof renderDates === 'function') renderDates();
+        if (saved.mode === 'SCHEDULE' && saved.value) {
+            _syncModalSelectsToScheduleValue(saved.value);
+        }
+    } else {
+        _setScheduleTimeOption('', '');
+        const nextMode = (blockToday || constraint.blockAsap) ? 'SCHEDULE' : 'ASAP';
+        if (typeof scheduleMode !== 'undefined') scheduleMode = nextMode;
+        window.scheduleMode = nextMode;
+        if (typeof renderDates === 'function') renderDates();
+    }
+    if (typeof updateTriggerText === 'function') updateTriggerText();
+}
+window.syncScheduleOnVerticalSwitch = syncScheduleOnVerticalSwitch;
+
 function initSchedulePicker() {
     if (typeof BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN !== 'undefined' && BLOCK_ASAP_AND_TODAY_UNTIL_REOPEN) {
         const asapBtn = document.getElementById('modalAsapBtn');
-        if (asapBtn) asapBtn.style.display = 'none';
         const isShopVert = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') || Boolean(window.isGroceryStore);
+        if (asapBtn) asapBtn.style.display = isShopVert ? 'block' : 'none';
         if (!isShopVert && typeof scheduleMode !== 'undefined' && scheduleMode === 'ASAP') {
             scheduleMode = 'SCHEDULE';
             window.scheduleMode = 'SCHEDULE';
@@ -4190,6 +4336,10 @@ window.addrDebounceTimer = null;
 
   
   function handleHeroClick(mode) {
+  if (mode === 'SHOP' && window._ch2GroceryLocked) {
+      if (typeof switchVertical === 'function') switchVertical('SHOP');
+      return;
+  }
   if (typeof autoFixEmptyTime === "function") autoFixEmptyTime();
       let q = document.getElementById('addrInput').value.trim();
       if (q.startsWith('📍 ')) q = q.substring(3).trim();
@@ -4235,13 +4385,11 @@ window.addrDebounceTimer = null;
           return;
       }
       if (mode && currentVertical === mode) return;
+      const prevVertical = currentVertical;
       currentVertical = targetMode;
-      if (currentVertical === 'SHOP') {
-          try {
-              if (typeof scheduleMode !== 'undefined') scheduleMode = 'ASAP';
-              const schedEl = document.getElementById('scheduleTime');
-              if (schedEl) schedEl.value = '';
-          } catch (e) {}
+      window._verticalBeforeStore = null;
+      if (typeof syncScheduleOnVerticalSwitch === 'function') {
+          syncScheduleOnVerticalSwitch(prevVertical, currentVertical);
       }
       
       const btnShop = document.getElementById('verticalBtnShop');
@@ -4376,11 +4524,9 @@ window.addrDebounceTimer = null;
       const rawName = s.title ? (s.title.text || (typeof s.title === 'string' ? s.title : '')) : '未知餐廳';
       let name = rawName;
       if (currentVert === 'SHOP') {
-          if (name.includes('優市')) {
-              name += ' (免外送費、免服務費)';
-          } else {
-              name += ' (不需外送費、需要服務費)';
-          }
+          name = (typeof applyGroceryStoreSuffix === 'function')
+              ? applyGroceryStoreSuffix(name, window._groceryCalcMode)
+              : (name + ((window._groceryCalcMode === 'discount_75' || name.includes('優市')) ? ' (免外送費、免服務費)' : ' (不需外送費、需要服務費)'));
       }
 
       let isClosed = false;
@@ -8934,20 +9080,16 @@ function openGroceryCheckoutSummary() {
 
 
   const isForcedPxmart = typeof isPxmartName === 'function' ? isPxmartName(currentStoreName) : (currentStoreName && currentStoreName.includes('全聯') && !currentStoreName.includes('大全聯'));
+  const is75Mode = (window._groceryCalcMode === 'discount_75');
+  const isOnlyAsapGrocery = isForcedPxmart || is75Mode;
 
   let timeText = '盡快送達';
-  let isAdvanceBooking = false; // 179分鐘以上: 專人代訂費 45 元
   let isThreeHourSlot = false;  // 三小時時段: 優惠時段折扣 -$25
 
-  if (!isForcedPxmart && typeof scheduleMode !== 'undefined' && scheduleMode !== 'ASAP') {
+  if (!isOnlyAsapGrocery && typeof scheduleMode !== 'undefined' && scheduleMode !== 'ASAP') {
     const timeSelect = document.getElementById('scheduleTime');
     if (timeSelect && timeSelect.options[timeSelect.selectedIndex]) {
       timeText = document.getElementById('triggerTimeText') ? document.getElementById('triggerTimeText').innerText : timeSelect.options[timeSelect.selectedIndex].text;
-
-      const ts = typeof getSelectedScheduleTimestamp === 'function' ? getSelectedScheduleTimestamp() : 0;
-      if (ts && (ts - Date.now() >= 179 * 60 * 1000)) {
-        isAdvanceBooking = true;
-      }
 
       const tsVal = timeSelect.value;
       if (tsVal) {
@@ -8963,7 +9105,7 @@ function openGroceryCheckoutSummary() {
 
   const minSpend = is150 ? 399 : 449;
   const promoDiscount = is150 ? 150 : 180;
-  const agentFee = is150 ? 50 : (isAdvanceBooking ? 45 : 60);
+  const agentFee = is150 ? 50 : 60;
   const timeSlotDiscount = isThreeHourSlot ? 25 : 0;
 
   let svcDisplayHtml = '';
@@ -9048,20 +9190,18 @@ function openGroceryCheckoutSummary() {
 
 
 
-      ${isForcedPxmart ? `
+      ${isOnlyAsapGrocery ? `
         <div style="margin-bottom:15px; display:flex; align-items:center;">
           <strong>外送時間:</strong> <span style="margin-left:5px;">盡快送達</span>
-          <span onclick="showModal('外送時間說明', '', false, '<div style=\\\'text-align:center; font-size:15px; line-height:1.6; color:#555;\\\'>因為這個店家只接受即時訂單<br>無法預約時段下單</div>')" style="display:inline-block; margin-left:8px; width:18px; height:18px; line-height:18px; text-align:center; border-radius:50%; background:#ccc; color:#fff; font-size:12px; cursor:pointer; font-weight:bold;" title="查看說明">?</span>
+          <span onclick="showModal('外送時間說明', '', false, '<div style=\\\'text-align:center; font-size:15px; line-height:1.6; color:#555;\\\'>${isForcedPxmart ? '因為這個店家只接受即時訂單<br>無法預約時段下單' : '目前生鮮雜貨75折方案僅接受即時直送<br>無法預約時段下單'}</div>')" style="display:inline-block; margin-left:8px; width:18px; height:18px; line-height:18px; text-align:center; border-radius:50%; background:#ccc; color:#fff; font-size:12px; cursor:pointer; font-weight:bold;" title="查看說明">?</span>
         </div>
       ` : `
         <div style="margin-bottom:15px; display:flex; align-items:center;"><strong>外送時間:</strong> <span style="margin-left:5px;">${escapeHTML(timeText)}</span> <button onclick="openTimePickerModal()" style="margin-left:10px; padding:2px 10px; font-size:12px; cursor:pointer; background:#fff; border:1px solid #000; border-radius:15px; font-weight:bold; color:#000;">修改</button></div>
       `}
 
-      ${(isThreeHourSlot || isAdvanceBooking) ? `
+      ${isThreeHourSlot ? `
         <div style="color:#f43f5e; margin-bottom:4px; font-size:14px; font-weight:bold;">
-          ${isThreeHourSlot ? '✨ 預約三小時時段享優惠時段折扣 -$25' : ''}
-          ${(isThreeHourSlot && isAdvanceBooking) ? '，且' : (isAdvanceBooking ? '✨ ' : '')}
-          ${isAdvanceBooking ? '提前179分鐘預約享專人代訂費優惠 $45' : ''}
+          ✨ 預約三小時時段享優惠時段折扣 -$25
         </div>
       ` : ''}
 
@@ -9071,6 +9211,7 @@ function openGroceryCheckoutSummary() {
 
       <hr style="border:0; border-top:1px solid #eee; margin:15px 0;">
 
+      ${is75Mode ? `
       <div style="padding: 0 10px;">
 
         <h3 style="margin:0 0 12px 0; font-size:18px;">訂單優惠與費用試算</h3>
@@ -9106,6 +9247,51 @@ function openGroceryCheckoutSummary() {
         </div>
 
       </div>
+      ` : `
+      <div style="padding: 0 10px;">
+
+        <h3 style="margin:0 0 12px 0; font-size:18px;">訂單優惠與費用試算</h3>
+
+        <div style="color:#555; line-height:1.8;">
+
+          <div style="display:flex; justify-content:space-between;"><span>🏷️ 優惠方案</span><span>${escapeHTML(timeText)}</span></div>
+
+          <div style="display:flex; justify-content:space-between;"><span>💰 滿額條件</span><span>需滿 $${minSpend}</span></div>
+
+          <div style="display:flex; justify-content:space-between; color:#f43f5e;"><span>💸 優惠折扣</span><span>-$${promoDiscount}</span></div>
+
+          <div style="display:flex; justify-content:space-between;"><span>🛵 平台服務費</span>${svcDisplayHtml}</div>
+
+          <div style="display:flex; justify-content:space-between;"><span>💼 專人代訂費</span><span>$${agentFee}</span></div>
+
+          ${isThreeHourSlot ? `
+
+          <div style="display:flex; justify-content:space-between; color:#f43f5e; font-weight:bold;"><span>⏰ 優惠時段折扣</span><span>-$25</span></div>
+
+          ` : ''}
+
+        </div>
+
+      </div>
+
+
+
+      <hr style="border:0; border-top:1px solid #eee; margin:15px 0;">
+
+      <div style="background:#f8f9fa; padding:12px; border-radius:6px;">
+
+        <div style="font-weight:bold; margin-bottom:8px;">🧮 費用試算 (以剛好滿$${minSpend}為例)</div>
+
+        <div style="color:#555;">
+
+          ${minSpend} (商品) - ${promoDiscount} (優惠) + ${svcCalcStr} (平台費) + ${agentFee} (代訂費)${isThreeHourSlot ? ' - 25 (優惠時段)' : ''}<br>
+
+          <strong style="color:#d32f2f; font-size:18px;">預估總計約: ${totalEstimateStr}</strong>
+
+        </div>
+
+      </div>
+      `}
 
       
 
@@ -9552,21 +9738,16 @@ async function _sendOrderToLine(forceSubmit = false) {
 
 
             timeText = '盡快送達';
-      let isAdvanceBooking = false; // 179分鐘以上: 專人代訂費 45 元
       let isThreeHourSlot = false;  // 三小時時段: 優惠時段折扣 -$25
+      const is75ModeSub = (window._groceryCalcMode === 'discount_75');
 
-      if (typeof scheduleMode !== 'undefined' && scheduleMode !== 'ASAP') {
+      if (!is75ModeSub && typeof scheduleMode !== 'undefined' && scheduleMode !== 'ASAP') {
 
         const timeSelect = document.getElementById('scheduleTime');
 
         if (timeSelect && timeSelect.options[timeSelect.selectedIndex]) {
 
           timeText = document.getElementById('triggerTimeText') ? document.getElementById('triggerTimeText').innerText : timeSelect.options[timeSelect.selectedIndex].text;
-
-          const ts = typeof getSelectedScheduleTimestamp === 'function' ? getSelectedScheduleTimestamp() : 0;
-          if (ts && (ts - Date.now() >= 179 * 60 * 1000)) {
-            isAdvanceBooking = true;
-          }
 
           const tsVal = timeSelect.value;
 
@@ -9600,10 +9781,6 @@ async function _sendOrderToLine(forceSubmit = false) {
       if (is150) {
 
           msgText += `💼 專人代訂費: $50\n`;
-
-      } else if (isAdvanceBooking) {
-
-          msgText += `💼 專人代訂費: $45 (179分鐘以上預約優惠)\n`;
 
       } else {
 
@@ -10267,6 +10444,8 @@ costRes.bins.forEach((bin, bIdx) => {
               plan_type: planTypeSub,
               is_grocery: isGrocerySub,
               vertical: isGrocerySub ? 'SHOP' : 'RESTAURANTS',
+              store_name: (typeof currentStoreName !== 'undefined' && currentStoreName) ? currentStoreName : '',
+              grocery_calc_mode: (typeof window._groceryCalcMode === 'string') ? window._groceryCalcMode : '',
               store_uuid: mainStoreUuid,
               food_notes: foodNotes,
               items: structuredItems,
@@ -11302,6 +11481,15 @@ const note = document.getElementById('modalNote').value.trim();
     window.currentStoreSchedulable = false;
     window.currentStoreName = '';
     window.currentStoreUuid = '';
+    window.isGroceryStore = false;
+    window.isPxmartAsapMode = false;
+    if (window._verticalBeforeStore && typeof currentVertical !== 'undefined' && window._verticalBeforeStore !== currentVertical && typeof switchVertical === 'function') {
+        const restoreVert = window._verticalBeforeStore;
+        window._verticalBeforeStore = null;
+        switchVertical(restoreVert);
+    } else {
+        window._verticalBeforeStore = null;
+    }
 
     currentView = 'home';
 
@@ -11783,6 +11971,9 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
           return;
       }
 
+      if (!window._verticalBeforeStore) {
+          window._verticalBeforeStore = (typeof currentVertical !== 'undefined') ? currentVertical : 'RESTAURANTS';
+      }
       const wasShopVertical = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP');
       const isGroceryName = checkStoreName && (checkStoreName.includes('優市') || checkStoreName.includes('全聯') || checkStoreName.includes('家樂福') || checkStoreName.includes('大潤發') || checkStoreName.includes('愛買') || checkStoreName.includes('美廉社'));
       window.isGroceryStore = Boolean(wasShopVertical || (d && d.isGr === true) || isGroceryName);
@@ -11790,14 +11981,22 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
           currentVertical = window.isGroceryStore ? 'SHOP' : 'RESTAURANTS';
       }
       window._groceryDisabled = false;
+      const is150StoreName = Boolean(currentStoreName && currentStoreName.includes('優市'));
       if (window.isGroceryStore) {
-          if (!currentStoreName.includes('免外送費、免服務費')) {
-              currentStoreName += ' (免外送費、免服務費)';
+          if (!window._ch2GroceryStatusLoaded && typeof refreshGroceryHomeLockStatus === 'function') {
+              await refreshGroceryHomeLockStatus();
+              if (callSeq !== window._openStoreSeq) return;
+          }
+          if (typeof applyGroceryStoreNameSuffix === 'function') {
+              currentStoreName = applyGroceryStoreSuffix(currentStoreName, window._groceryCalcMode);
           }
 
           if (typeof checkGroceryStatus === 'function') {
               checkGroceryStatus(currentStoreName).then(isDisabled => {
                   if (callSeq !== window._openStoreSeq || !window.currentStoreSchedulable) return;
+                  if (typeof applyGroceryStoreNameSuffix === 'function') {
+                      currentStoreName = applyGroceryStoreSuffix(currentStoreName, window._groceryCalcMode);
+                  }
                   if (isDisabled) {
                       window._groceryDisabled = true;
                       if (typeof applyGroceryDisabledUI === 'function') applyGroceryDisabledUI(currentStoreName, false);
@@ -12388,7 +12587,7 @@ async function openStore(uuid, storeName, actionUrl = '', skipFetch = false, din
             if (window.isGroceryStore) {
 
           const is150Store = (currentStoreName && currentStoreName.includes('優市'));
-          if (is150Store) {
+          if (window._groceryCalcMode === 'discount_75' || is150Store) {
               window.groceryServiceFee = 0;
               fareHtml = `<div id="storeFareArea" style="text-align: center; color: #d32f2f; font-size: 14px; margin-bottom: 10px; font-weight: bold;">🚚 免外送費、<span style="color:#d32f2f;">免服務費</span></div>`;
               currentStoreDeliveryFee = 0; currentOriginalDeliveryFee = 0;
@@ -12837,7 +13036,7 @@ if (window.isGroceryStore && d.hours && Array.isArray(d.hours)) {
                   if (typeof updateCartUI === 'function') updateCartUI();
                   
                   const is150Store = (typeof currentStoreName !== 'undefined' && currentStoreName && currentStoreName.includes('優市'));
-                  if (is150Store) {
+                  if (window._groceryCalcMode === 'discount_75' || is150Store) {
                       window.groceryServiceFee = 0;
                   } else if (window.isGroceryStore && fd.basketDependentFeePolicy && fd.basketDependentFeePolicy.dialog && fd.basketDependentFeePolicy.dialog.tierFee) {
                       const tier = fd.basketDependentFeePolicy.dialog.tierFee[0];
@@ -15079,10 +15278,10 @@ async function loadServerStatusDot() {
         
         // 🌟 判斷伺服器營業狀態是否為「休息中(無法接單)」(由 LINE 控制：type === 'closed' 或文字包含「無法接單」)
         const isClosed = data.type === 'closed' || (data.text && data.text.includes('無法接單'));
-        if (typeof refreshGroceryHomeLockStatus === 'function' && window._ch2GroceryStatusLoaded !== true) {
+        if (typeof refreshGroceryHomeLockStatus === 'function' && (isClosed || window._ch2GroceryStatusLoaded !== true)) {
             await refreshGroceryHomeLockStatus();
         }
-        const ch2GroceryOpen = !window._ch2GroceryLocked;
+        const ch2GroceryOpen = (window._ch2AcceptingOrders === true);
         if (isClosed) {
             if (!isClosedStatusBypassed()) {
                 if (ch2GroceryOpen) {
@@ -15938,6 +16137,22 @@ window._groceryDisabled = false;
 window._ch2GroceryLocked = false;
 window._ch1RestLocked = false;
 window._ch2GroceryStatusLoaded = false;
+window._ch2AcceptingOrders = false;
+window._groceryCalcMode = 'disabled';
+
+function applyGroceryStoreSuffix(rawName, calcMode) {
+    if (!rawName) return rawName || '';
+    const baseName = String(rawName)
+        .replace(/\s*\(免外送費、免服務費\)/g, '')
+        .replace(/\s*\(不需外送費、需要服務費\)/g, '')
+        .trim();
+    const effectiveMode = calcMode || window._groceryCalcMode;
+    if (effectiveMode === 'discount_75' || baseName.includes('優市')) {
+        return baseName + ' (免外送費、免服務費)';
+    }
+    return baseName + ' (不需外送費、需要服務費)';
+}
+window.applyGroceryStoreSuffix = applyGroceryStoreSuffix;
 
 function applyRestHomeLockUI(locked) {
     window._ch1RestLocked = !!locked;
@@ -16059,8 +16274,21 @@ async function refreshGroceryHomeLockStatus() {
         if (res.ok) {
             const data = await res.json();
             window._ch2GroceryStatusLoaded = true;
-            const locked = (data.grocery_home_locked === true || data.ch2_accepting_orders === false);
+            window._ch2AcceptingOrders = (data.ch2_accepting_orders === true);
+            const prevCalcMode = window._groceryCalcMode;
+            window._groceryCalcMode = data.grocery_calc_mode || (data.skip_coupon_check_enabled ? 'discount_75' : ((data.auto_coupon_225_enabled || data.auto_coupon_150_enabled) ? 'coupon_449_180' : 'disabled'));
+            const locked = (typeof data.grocery_home_locked === 'boolean')
+                ? data.grocery_home_locked
+                : (data.ch2_accepting_orders === false && !(data.auto_coupon_225_enabled || data.auto_coupon_150_enabled));
             applyGroceryHomeLockUI(locked);
+            if (!locked && prevCalcMode !== window._groceryCalcMode && typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') {
+                const cNow = (typeof getServerScheduleConstraint === 'function') ? getServerScheduleConstraint() : { blockAsap: false };
+                if (cNow.blockAsap && typeof scheduleMode !== 'undefined' && scheduleMode === 'ASAP' && typeof syncScheduleOnVerticalSwitch === 'function') {
+                    syncScheduleOnVerticalSwitch('SHOP', 'SHOP');
+                } else if (typeof updateTriggerText === 'function') {
+                    updateTriggerText();
+                }
+            }
             return locked;
         }
     } catch (e) {
@@ -16083,6 +16311,8 @@ async function checkGroceryStatus(storeName) {
         const res = await fetch(`${apiBase}/api/grocery/status?store_name=${encodeURIComponent(sName)}&type=${couponType}&t=${Date.now()}`);
         if (res.ok) {
             const data = await res.json();
+            window._ch2AcceptingOrders = (data.ch2_accepting_orders === true);
+            if (data.grocery_calc_mode) window._groceryCalcMode = data.grocery_calc_mode;
             const isDisabled = (data.enabled === false || data.status === 'disabled');
             window._groceryDisabled = isDisabled;
             return isDisabled;
