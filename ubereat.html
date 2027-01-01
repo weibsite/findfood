@@ -4573,7 +4573,8 @@ window.addrDebounceTimer = null;
       }
 
       const uuid = s.storeUuid || s.uuid || '';
-      const isBad = Array.isArray(unSchedulableStores) && uuid && unSchedulableStores.includes(uuid);
+      const isShopCardCtx = (currentVert === 'SHOP') || (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP');
+      const isBad = !isShopCardCtx && Array.isArray(unSchedulableStores) && uuid && unSchedulableStores.includes(uuid);
       const isPickup = (typeof isPickupFreeDeliveryEnabled === 'function' && isPickupFreeDeliveryEnabled()) && (s._isPickupDiscount === true) && !(typeof isStorePickupExcluded === 'function' && (isStorePickupExcluded(name) || isStorePickupExcluded(s)));
 
       let etdText = '';
@@ -13958,6 +13959,8 @@ function buildSplitSuggestionHtml(result) {
 
   function isStoreSchedBlocked(uuid) {
     if (!uuid) return false;
+    const isShopCtx = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') || Boolean(window.isGroceryStore);
+    if (isShopCtx) return false;
     const modeNow = (typeof scheduleMode !== 'undefined' ? scheduleMode : window.scheduleMode) || 'ASAP';
     if (window._sessionUnschedulableBlocked && window._sessionUnschedulableBlocked[uuid]) {
         const entry = window._sessionUnschedulableBlocked[uuid];
@@ -13975,9 +13978,10 @@ function buildSplitSuggestionHtml(result) {
   }
 
   function markStoreUnschedulable(uuid, title = '無法為您代購', msg = '此餐廳無法預約或代訂，請選擇其他餐廳', persistHard = true) {
-    if (!window._sessionUnschedulableBlocked) window._sessionUnschedulableBlocked = {};
-    const modeNow = (typeof scheduleMode !== 'undefined' ? scheduleMode : window.scheduleMode) || 'ASAP';
-    if (uuid) {
+    const isShopCtx = (typeof currentVertical !== 'undefined' && currentVertical === 'SHOP') || Boolean(window.isGroceryStore);
+    if (!isShopCtx && uuid) {
+        if (!window._sessionUnschedulableBlocked) window._sessionUnschedulableBlocked = {};
+        const modeNow = (typeof scheduleMode !== 'undefined' ? scheduleMode : window.scheduleMode) || 'ASAP';
         window._sessionUnschedulableBlocked[uuid] = { title, msg, mode: modeNow, hard: Boolean(persistHard), ts: Date.now() };
         if (persistHard) {
             try {
